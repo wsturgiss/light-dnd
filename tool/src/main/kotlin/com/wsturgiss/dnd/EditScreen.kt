@@ -29,7 +29,7 @@ import com.wsturgiss.dnd.model.choiceName
 import com.wsturgiss.dnd.model.Recovery
 import com.wsturgiss.dnd.model.Training
 import com.wsturgiss.dnd.model.Use
-import com.wsturgiss.dnd.model.classUses
+import com.wsturgiss.dnd.model.ruleUses
 import com.wsturgiss.dnd.model.signed
 import com.wsturgiss.dnd.ui.KeyValueRow
 import com.wsturgiss.dnd.ui.ScrollPage
@@ -279,9 +279,9 @@ class UsesEditScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
         val save by Store.state.collectAsState()
         val c = save.character
         ScrollPage(scroll, title = "Other uses", onBack = { goBack(null) }) {
-            val own = classUses(c.className, c.level, c.scores)
+            val own = ruleUses(c)
             if (own.isNotEmpty()) {
-                T("${c.className} ${c.level} has ${own.joinToString(", ") { it.name }} already, worked out from the level.", Style.Small, dim = true, modifier = Modifier.padding(vertical = 0.5f.gridUnitsAsDp()))
+                T("${c.className} ${c.level} has ${own.joinToString(", ") { it.name }} already, worked out from the rules.", Style.Small, dim = true, modifier = Modifier.padding(vertical = 0.5f.gridUnitsAsDp()))
             }
             c.extraUses.forEachIndexed { i, u ->
                 KeyValueRow(u.name, "${u.max}  ${u.recovery.short}", { change(i, u) }, valueStyle = Style.MonoSmall)

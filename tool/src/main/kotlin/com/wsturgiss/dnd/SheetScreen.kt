@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -18,7 +20,10 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.wsturgiss.dnd.model.Ability
 import com.wsturgiss.dnd.model.Caster
+import com.wsturgiss.dnd.model.HIGHEST_RECOVERABLE_SLOT
 import com.wsturgiss.dnd.model.HIT_DICE
+import com.wsturgiss.dnd.model.hitDiceBackOnLongRest
+import com.wsturgiss.dnd.model.slotRecovery
 import com.wsturgiss.dnd.model.Recovery
 import com.wsturgiss.dnd.model.classInfo
 import com.wsturgiss.dnd.model.Kind
@@ -160,8 +165,9 @@ class SheetScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedA
 }
 
 /**
- * Rests. A short rest spends Hit Dice to heal, then gives back what comes back on one; a long
- * rest puts HP, slots, Hit Dice and every use back.
+ * Rests, by the 2014 rules. A short rest spends Hit Dice to heal, then gives back what comes back
+ * on one; a long rest puts HP and slots back, half the Hit Dice, and the uses that come back on a
+ * rest. Charges that come back at dawn have their own row, so a rest never refills them quietly.
  */
 class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
 
@@ -187,6 +193,14 @@ class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                 T("$die  ", Style.Mono, dim = hdLeft == 0)
                 T("$hdLeft/${hd.max}", Style.MonoSmall, dim = true)
             }
+            val recovery = slotRecovery(c)
+            if (recovery != null) {
+                val ready = c.canRecoverSlots
+                TapRow(onClick = if (ready) ({ navigateTo(screenFactory = { SlotRecoveryScreen(it) }) }) else null) {
+                    T(recovery.name, Style.Body, Modifier.weight(1f), dim = !ready)
+                    T(if (ready) "${recovery.budget} levels  ›" else "used", Style.Small, dim = true)
+                }
+            }
             TapRow(onClick = {
                 Store.edit { it.shortRest() }
                 goBack(null)
@@ -194,20 +208,31 @@ class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                 T("Take a short rest", Style.Body, Modifier.weight(1f))
                 T("›", Style.Heading, dim = true)
             }
-            val back = c.uses.filter { it.recovery != Recovery.Long }
+            val back = c.uses.filter { it.recovery == Recovery.Short && !it.unlimited }
             val pact = classInfo(c.className)?.caster == Caster.Pact
             if (back.isNotEmpty() || pact) {
                 T(
-                    "Gives back: " + (back.map { if (it.recovery == Recovery.ShortOne) "1 ${it.name}" else it.name } +
-                        listOfNotNull("Pact Magic slots".takeIf { pact })).joinToString(", "),
+                    "Gives back: " + (back.map { it.name } + listOfNotNull("Pact Magic slots".takeIf { pact })).joinToString(", "),
                     Style.Small,
                     dim = true,
                     modifier = Modifier.padding(top = 0.6f.gridUnitsAsDp()),
                 )
             }
+            if (c.className == "Warlock" && c.level >= 20) {
+                val ready = c.canUseEldritchMaster
+                TapRow(onClick = if (ready) ({ Store.edit { it.eldritchMaster() } }) else null) {
+                    T("Eldritch Master", Style.Body, Modifier.weight(1f), dim = !ready)
+                    T(if (ready) "all Pact slots" else "used", Style.Small, dim = true)
+                }
+            }
 
             Section("Long rest")
-            T("Eight hours. You regain all hit points, spell slots, Hit Dice and uses, and temporary hit points end.", Style.Body)
+            val hdBack = minOf(c.spent[HIT_DICE] ?: 0, hitDiceBackOnLongRest(c.level))
+            T(
+                "Eight hours. You regain all hit points and spell slots, up to ${hitDiceBackOnLongRest(c.level)} spent Hit Dice (half), " +
+                    "and uses that come back on a rest. Temporary hit points end.",
+                Style.Body,
+            )
             TapRow(onClick = {
                 Store.edit { it.longRest() }
                 goBack(null)
@@ -219,12 +244,65 @@ class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                 (
                     listOf("HP ${c.hp}/${c.maxHp}") +
                         c.slots.withIndex().filter { it.value.max > 0 }.map { "${ordinal(it.index + 1)} ${it.value.left}/${it.value.max}" } +
-                        (c.uses + hd).map { "${it.name} ${c.left(it)}/${it.max}" }
+                        c.uses.filter { !it.unlimited }.map { "${it.name} ${c.left(it)}/${it.max}" } +
+                        "Hit Dice $hdLeft/${hd.max}, +$hdBack"
                     ).joinToString("  ·  ", prefix = "Now: "),
                 Style.Small,
                 dim = true,
                 modifier = Modifier.padding(top = 0.6f.gridUnitsAsDp()),
             )
+
+            val dawn = c.uses.filter { it.recovery == Recovery.Dawn }
+            if (dawn.isNotEmpty()) {
+                Section("Dawn")
+                TapRow(onClick = { Store.edit { it.dawn() } }) {
+                    T("It's dawn", Style.Body, Modifier.weight(1f))
+                    T("›", Style.Heading, dim = true)
+                }
+                T("Gives back: " + dawn.joinToString(", ") { it.name }, Style.Small, dim = true, modifier = Modifier.padding(top = 0.6f.gridUnitsAsDp()))
+            }
+        }
+    }
+}
+
+/**
+ * Arcane Recovery or Natural Recovery: pick spent slots up to the budget in slot levels, none of
+ * 6th level or higher, then take them back. Once a day; a long rest makes it ready again.
+ */
+class SlotRecoveryScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
+
+    private var picked by mutableStateOf(mapOf<Int, Int>())
+
+    @Composable
+    override fun Content() {
+        val save by Store.state.collectAsState()
+        val c = save.character
+        val r = slotRecovery(c) ?: return
+        val used = picked.entries.sumOf { (lvl, n) -> lvl * n }
+        ScrollPage(scroll, title = r.name, onBack = { goBack(null) }) {
+            T("As you finish a short rest, once a day: spent slots whose levels add up to ${r.budget} or less, none 6th level or higher.", Style.Body)
+            Section("${r.budget - used} of ${r.budget} levels left")
+            val spentSlots = (1..HIGHEST_RECOVERABLE_SLOT).filter { (c.slots.getOrNull(it - 1)?.used ?: 0) > 0 }
+            if (spentSlots.isEmpty()) T("No spent slots of 5th level or lower.", Style.Body, dim = true)
+            spentSlots.forEach { lvl ->
+                val n = picked[lvl] ?: 0
+                val canAdd = n < c.slots[lvl - 1].used && used + lvl <= r.budget
+                TapRow(onClick = {
+                    picked = picked + (lvl to if (canAdd) n + 1 else 0)
+                }) {
+                    T("${ordinal(lvl)} level", Style.Body, Modifier.weight(1f))
+                    T("${c.slots[lvl - 1].used} spent  ", Style.Small, dim = true)
+                    T("+$n", Style.Mono, dim = n == 0)
+                }
+            }
+            T("Tap a level to add one; tap once more past the most to clear it.", Style.Small, dim = true, modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()))
+            TapRow(onClick = if (used > 0) ({
+                Store.edit { it.recoverSlots(picked) }
+                goBack(null)
+            }) else null) {
+                T("Take them back", Style.Body, Modifier.weight(1f), dim = used == 0)
+                T("›", Style.Heading, dim = true)
+            }
         }
     }
 }

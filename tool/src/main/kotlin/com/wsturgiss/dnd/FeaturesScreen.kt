@@ -22,6 +22,7 @@ import com.wsturgiss.dnd.model.Use
 import com.wsturgiss.dnd.model.choiceName
 import com.wsturgiss.dnd.model.featuresTo
 import com.wsturgiss.dnd.model.plainName
+import com.wsturgiss.dnd.ui.KeyValueRow
 import com.wsturgiss.dnd.ui.ScrollPage
 import com.wsturgiss.dnd.ui.Section
 import com.wsturgiss.dnd.ui.Style
@@ -60,7 +61,7 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
             if (uses.isNotEmpty()) {
                 Section("Uses")
                 uses.forEach { u -> UseRow(c, u) }
-                T("Tap to spend one, the count to get one back. Rest gives them back.", Style.Small, dim = true, modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()))
+                T("Tap to spend one, the count to get one back. Each comes back as marked under it.", Style.Small, dim = true, modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()))
             }
 
             Section(c.species.ifEmpty { "Species" })
@@ -107,6 +108,10 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
     @Composable
     private fun UseRow(c: Character, u: Use) {
         val left = c.left(u)
+        if (u.unlimited) {
+            KeyValueRow(u.name, "unlimited", null, valueStyle = Style.Small)
+            return
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TapRow(onClick = { if (u.pool) spendFromPool(u, left) else Store.edit { it.spend(u.name) } }, Modifier.weight(1f)) {
                 Column(Modifier.weight(1f)) {

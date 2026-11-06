@@ -175,10 +175,10 @@ data class Character(
     /** Temporary hit points don't stack: you keep whichever is higher. */
     fun withTemp(amount: Int): Character = copy(tempHp = maxOf(tempHp, amount))
 
-    /** The class's limited uses for this level, then the ones the player added. Hit Dice are apart, in [hitDice]. */
+    /** The rules' limited uses for this class, level, subclass and feats, then the ones the player added. Hit Dice are apart, in [hitDice]. */
     val uses: List<Use>
         get() {
-            val own = classUses(className, level, scores)
+            val own = ruleUses(this)
             return own + extraUses.filter { e -> own.none { it.name == e.name } }
         }
 
@@ -189,35 +189,69 @@ data class Character(
     /** Spends [n] of the use called [name] (a negative [n] gives them back), within 0 and its maximum. */
     fun spend(name: String, n: Int = 1): Character {
         val u = (uses + hitDice).find { it.name == name } ?: return this
+        if (u.unlimited) return this
         val now = ((spent[name] ?: 0) + n).coerceIn(0, u.max)
         return copy(spent = if (now == 0) spent - name else spent + (name to now))
     }
 
+    private fun refill(which: (Use) -> Boolean): Map<String, Int> {
+        val back = uses.filter(which).map { it.name }.toSet()
+        return spent.filterKeys { it !in back }
+    }
+
     /**
-     * A short rest: uses that come back on one do, those that give one back do, and a Warlock's
-     * Pact Magic slots refill. Hit Dice are spent during it, not given back by it.
+     * A short rest: uses that come back on one do, and a Warlock's Pact Magic slots refill.
+     * Hit Dice are spent during it, not given back by it.
      */
-    fun shortRest(): Character {
-        val back = uses.associate { u ->
-            u.name to when (u.recovery) {
-                Recovery.Short -> 0
-                Recovery.ShortOne -> ((spent[u.name] ?: 0) - 1).coerceAtLeast(0)
-                Recovery.Long -> spent[u.name] ?: 0
-            }
-        }
+    fun shortRest(): Character = copy(
+        spent = refill { it.recovery == Recovery.Short },
+        slots = if (classInfo(className)?.caster == Caster.Pact) slots.map { it.copy(used = 0) } else slots,
+    )
+
+    /**
+     * A long rest: all hit points and slots, uses that come back on a rest, Arcane Recovery and
+     * the like, and half the character's Hit Dice (at least one). Temporary hit points end.
+     * Charges that come back at dawn or never stay spent.
+     */
+    fun longRest(): Character {
+        val keep = uses.filter { it.recovery == Recovery.Dawn || it.recovery == Recovery.Never }.map { it.name }.toSet()
+        val hd = ((spent[HIT_DICE] ?: 0) - hitDiceBackOnLongRest(level)).coerceAtLeast(0)
         return copy(
-            spent = (spent + back).filterValues { it > 0 },
-            slots = if (classInfo(className)?.caster == Caster.Pact) slots.map { it.copy(used = 0) } else slots,
+            hp = maxHp,
+            tempHp = 0,
+            slots = slots.map { it.copy(used = 0) },
+            spent = spent.filterKeys { it in keep } + (if (hd > 0) mapOf(HIT_DICE to hd) else emptyMap()),
         )
     }
 
-    /** All hit points, slots, Hit Dice and uses back; temporary hit points end. */
-    fun longRest(): Character = copy(
-        hp = maxHp,
-        tempHp = 0,
-        slots = slots.map { it.copy(used = 0) },
-        spent = emptyMap(),
-    )
+    /** Dawn: charges that come back at dawn do. Nothing else. */
+    fun dawn(): Character = copy(spent = refill { it.recovery == Recovery.Dawn })
+
+    /** Arcane or Natural Recovery is there and not yet used since the last long rest. */
+    val canRecoverSlots: Boolean get() = slotRecovery(this) != null && (spent[slotRecovery(this)!!.name] ?: 0) == 0
+
+    /**
+     * Takes back [counts] spent slots (slot level → how many) with Arcane or Natural Recovery,
+     * and marks it used until a long rest. Unchanged if it's used, over budget, 6th level or up,
+     * or more than are spent.
+     */
+    fun recoverSlots(counts: Map<Int, Int>): Character {
+        val r = slotRecovery(this) ?: return this
+        val picked = counts.filterValues { it > 0 }
+        if (!canRecoverSlots || picked.isEmpty()) return this
+        if (picked.keys.any { it !in 1..HIGHEST_RECOVERABLE_SLOT || picked[it]!! > (slots.getOrNull(it - 1)?.used ?: 0) }) return this
+        if (picked.entries.sumOf { (lvl, n) -> lvl * n } > r.budget) return this
+        return copy(
+            slots = slots.mapIndexed { i, s -> s.copy(used = s.used - (picked[i + 1] ?: 0)) },
+            spent = spent + (r.name to 1),
+        )
+    }
+
+    /** Eldritch Master is there (20th-level Warlock) and not used since the last long rest. */
+    val canUseEldritchMaster: Boolean get() = className == "Warlock" && level >= 20 && (spent[ELDRITCH_MASTER] ?: 0) == 0
+
+    fun eldritchMaster(): Character =
+        if (!canUseEldritchMaster) this else copy(slots = slots.map { it.copy(used = 0) }, spent = spent + (ELDRITCH_MASTER to 1))
 }
 
 /**
