@@ -89,4 +89,37 @@ class Srd51Test {
         assertEquals(15 + 2, now.copy(scores = Ability.entries.associateWith { 14 }).ac)
         assertEquals(now, now.to2014())
     }
+
+    @Test
+    fun a2024SpeciesBecomesA2014Race() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        fun load(species: String, lineage: String, notes: String = "") = json.decodeFromString<SaveFile>(
+            """{"characters":[{"name":"Old","species":"$species","lineage":"$lineage","notes":"$notes"}]}""",
+        ).characters.single().to2014()
+
+        // a lineage that names a 2014 subrace becomes it
+        val elf = load("Elf", "Elven Lineage: High Elf")
+        assertEquals("Elf", elf.race)
+        assertEquals("High Elf", elf.subrace)
+        assertEquals("", elf.notes)
+        assertEquals(elf, elf.to2014())
+
+        // one that doesn't goes to the notes, not away
+        val drow = load("Elf", "Elven Lineage: Drow", "Backstory.")
+        assertEquals("", drow.subrace)
+        assertEquals("Backstory.\n\n2024 lineage: Elven Lineage: Drow", drow.notes)
+        assertEquals(drow, drow.to2014())
+
+        // no SRD 5.1 race: the name stays as typed
+        val goliath = load("Goliath", "Giant Ancestry: Stone's Endurance")
+        assertEquals("Goliath", goliath.race)
+        assertEquals("", goliath.subrace)
+        assertTrue("Stone's Endurance" in goliath.notes)
+        assertEquals("Orc", load("Orc", "").race)
+
+        // saved again, it's race and subrace
+        val out = json.encodeToString(Character.serializer(), elf)
+        assertTrue("\"race\":\"Elf\"" in out && "\"subrace\":\"High Elf\"" in out, out)
+        assertTrue("species" !in out && "lineage" !in out)
+    }
 }

@@ -12,7 +12,7 @@ import com.wsturgiss.dnd.model.Ability
 import com.wsturgiss.dnd.model.BACKGROUNDS
 import com.wsturgiss.dnd.model.CLASS_INFO
 import com.wsturgiss.dnd.model.Caster
-import com.wsturgiss.dnd.model.SPECIES
+import com.wsturgiss.dnd.model.RACES
 import com.wsturgiss.dnd.model.classInfo
 import com.wsturgiss.dnd.model.slotsFor
 import com.wsturgiss.dnd.model.Character
@@ -25,7 +25,6 @@ import com.wsturgiss.dnd.model.Store
 import com.wsturgiss.dnd.model.Srd
 import com.wsturgiss.dnd.model.Kind
 import com.wsturgiss.dnd.model.Feat
-import com.wsturgiss.dnd.model.choiceName
 import com.wsturgiss.dnd.model.Recovery
 import com.wsturgiss.dnd.model.Training
 import com.wsturgiss.dnd.model.Use
@@ -57,14 +56,17 @@ class EditScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                     Store.edit { it.copy(className = CLASS_INFO[i].name) }
                 }
             }, valueStyle = Style.Body)
-            KeyValueRow("Species", c.species.ifEmpty { "—" }, {
-                pick("Species", SPECIES.map { Option(it.name) }, SPECIES.indexOfFirst { it.name == c.species }) { i ->
-                    Store.edit { it.copy(species = SPECIES[i].name) }
+            KeyValueRow("Race", c.race.ifEmpty { "—" }, {
+                pick("Race", RACES.map { Option(it.name) }, RACES.indexOfFirst { it.name == c.race }) { i ->
+                    // the race's only SRD subrace comes with it; a race without one has none
+                    Store.edit { it.copy(race = RACES[i].name, subrace = RACES[i].subraces.firstOrNull()?.name.orEmpty()) }
                 }
             }, valueStyle = Style.Body)
             KeyValueRow("Background", c.background.ifEmpty { "—" }, {
-                pick("Background", BACKGROUNDS.map { Option(it.name) }, BACKGROUNDS.indexOfFirst { it.name == c.background }) { i ->
-                    Store.edit { it.copy(background = BACKGROUNDS[i].name) }
+                val options = BACKGROUNDS.map { Option(it.name, "in the SRD") } + Option("Something else", "type its name")
+                pick("Background", options, BACKGROUNDS.indexOfFirst { it.name == c.background }.takeIf { it >= 0 } ?: if (c.background.isNotEmpty()) options.lastIndex else -1) { i ->
+                    if (i < BACKGROUNDS.size) Store.edit { it.copy(background = BACKGROUNDS[i].name) }
+                    else askText("Background", c.background.takeIf { b -> BACKGROUNDS.none { it.name == b } }.orEmpty()) { n -> Store.edit { it.copy(background = n.trim()) } }
                 }
             }, valueStyle = Style.Body)
             NumberRow("Level", c.level, 1..20) { v -> Store.edit { it.copy(level = v) } }
@@ -114,17 +116,17 @@ class EditScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
 
             Section("Features")
             val made = Srd.creation(lightContext)
-            made.species[c.species]?.let { sd ->
+            made.species[c.race]?.let { sd ->
                 sd.choice?.let { label ->
-                    KeyValueRow(label, c.lineage.takeIf { it.isNotEmpty() }?.let(::choiceName) ?: "—", valueStyle = Style.Body, onClick = {
+                    KeyValueRow(label, c.subrace.ifEmpty { "—" }, valueStyle = Style.Body, onClick = {
                         navigateTo(
                             screenFactory = {
                                 PickScreen(
-                                    it, label, sd.options.map { o -> Option(choiceName(o)) }, sd.options.indexOf(c.lineage).takeIf { i -> i >= 0 },
-                                    null, Kind.Species, readName = { i -> sd.options[i] },
+                                    it, label, sd.options.map { o -> Option(o) } + Option("None"), sd.options.indexOf(c.subrace).takeIf { i -> i >= 0 },
+                                    null, Kind.Races, readName = { i -> sd.options.getOrElse(i) { c.race } },
                                 )
                             },
-                            resultCallback = { i -> Store.edit { it.copy(lineage = sd.options[i]) } },
+                            resultCallback = { i -> Store.edit { it.copy(subrace = sd.options.getOrNull(i).orEmpty()) } },
                         )
                     })
                 }

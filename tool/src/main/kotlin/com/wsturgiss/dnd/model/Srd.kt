@@ -28,7 +28,7 @@ enum class Kind(val file: String, val label: String, val one: String) {
     Conditions("conditions", "Conditions", "condition"),
     MagicItems("magic-items", "Magic items", "magic item"),
     Equipment("equipment", "Equipment", "item"),
-    Species("races", "Races", "race"),
+    Races("races", "Races", "race"),
     Backgrounds("backgrounds", "Backgrounds", "background"),
     Feats("feats", "Feats", "feat"),
     Features("features", "Class features", "class feature"),
@@ -36,7 +36,7 @@ enum class Kind(val file: String, val label: String, val one: String) {
     ;
 
     companion object {
-        fun ofFile(file: String?): Kind? = if (file == "species") Species else entries.find { it.file == file }
+        fun ofFile(file: String?): Kind? = if (file == "species") Races else entries.find { it.file == file }
     }
 }
 

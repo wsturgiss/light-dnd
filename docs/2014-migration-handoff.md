@@ -20,35 +20,11 @@ To regenerate and check the data:
     pdftotext /tmp/srd51/SRD_CC_v5.1.pdf /tmp/srd51/srd-raw.txt
     python3 -I data/build_srd.py /tmp/srd51/src && python3 -I data/check_srd51.py /tmp/srd51/srd-raw.txt
 
-## Next: the builder and model (one commit, then light-verify)
-The builder still asks the 2024 questions. `RulesTest.aHumanSoldierFighterIsBuiltWhole` and `casterCountsAndMagicInitiate` are `@Ignore`d; rewrite them for 2014.
+- The builder and model (this commit): 2014 races and subraces (`RACES` in `Rules.kt`, tested against `creation.json`), Acolyte or a typed background, no origin feat, Versatile, Magic Initiate or Epic Boon. ASIs at 19, 2014 Expertise, no half-caster slots at 1st, prepared counts and the Wizard spellbook, subclass at `subclassLevel`, fighting styles from `ClassData.styles`. `Character.race`/`subrace` read old `species`/`lineage` keys; `to2014()` maps lineages (unmatched ones go to notes). The D&D Beyond import maps race and subrace. Checked with light-verify on emulator-5556 (partly verified: old saves and imports were unit-tested only).
 
-1. **`model/Rules.kt`**
-   - `SPECIES` becomes the 2014 races. Use `creation.json` species for asi, speed, subAsi and asiChoose.
-     - Dwarf: speed 25, plus Hill Dwarf's Dwarven Toughness (+1 HP per level).
-     - Elf: Keen Senses gives Perception.
-     - Half-Orc: Menacing gives Intimidation.
-     - Half-Elf: 2 skills of your choice, and +1 to two scores.
-     - Human: +1 to every score, no feat.
-   - Drop the 2024 background ASIs: `BACKGROUNDS`, `backgroundBonuses` and `suggestedBonus` go. The background gives its skills, 2 languages and 15 gp.
-   - Drop Human Versatile, origin feats and Magic Initiate (`INITIATE_*`, `versatileFeat`, `initiateCantrips`).
-   - Expertise: Bard at 3 and 10, Rogue at 1 and 6, none for Ranger.
-   - ASI levels gain 19 for every class (Fighter 4,6,8,12,14,16,19; Rogue 4,8,10,12,16,19). Remove `EPIC_BOON_LEVEL` and the epic boon in `levelPlan`.
-   - Half casters (Paladin, Ranger) have no slots at level 1. From level 2, use the full-caster row for level ceil(level/2).
-   - Prepared casters (Cleric, Druid, Paladin, Wizard) prepare ability mod + level (half the level for Paladin), minimum 1. Known casters use `levels[].p`.
-   - The subclass comes at `ClassData.subclassLevel`; `Building.subclass` currently uses `>= 3`.
-   - Fighting styles come from `ClassData.styles`: Fighter at 1, Paladin and Ranger at 2.
-2. **`Character`**: rename `species` to `race` and `lineage` to `subrace`.
-   - Use `@SerialName` / `JsonNames` so old saves load. The brief prefers a migration from old species to race.
-   - Mapping: 2024 Orc → Half-Orc? No exact equivalent; keep the text and flag it. Goliath has no SRD 5.1 equivalent, so keep it as typed text. Map lineages: "Elven Lineage: High Elf" → High Elf; anything else → blank.
-   - Keep the change non-destructive, and test it in `Srd51Test` or a migration test.
-3. **Screens**
-   - `CreateScreen.kt`: race and subrace pick, racial ASIs shown, no origin feat or Magic Initiate, Acolyte only (or a typed background).
-   - Also `EditScreen.kt`, `FeaturesScreen.kt` (`Kind.Species` is now races) and `LevelUpScreen.kt` (no epic boon).
-   - `HomeScreen` shows `c.species`.
-   - The `SAMPLE` character in `Store.kt` uses 2024 names (Halfling Rogue, Criminal).
-4. **`model/DdbImport.kt`**: map D&D Beyond race and subrace into the new fields. Its tests are in `DdbImportTest`.
-5. **README.md**: replace the SRD 5.2 / 2024 wording (lines 4, 16, 25, 32, 58), and change the `Rules.kt` header comment (line 19, "SRD 5.2").
+## Next
+- The 6 spells listed under Known data limits: take their text from the PDF.
+- Optional, not in the SRD: more backgrounds can only be typed in; the brief says not to invent them.
 
 ## Known data limits
 - **Spells:** 6 have 5e-bits wording that differs from the PDF: Fire Shield, Hold Monster, Magic Mouth, See Invisibility, Shillelagh and Water Breathing. The fix is to take their text from the PDF; `check_srd51.py` lists them.

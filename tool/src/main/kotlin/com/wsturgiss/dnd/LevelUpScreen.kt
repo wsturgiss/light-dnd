@@ -25,7 +25,7 @@ import com.wsturgiss.dnd.model.plainName
 import com.wsturgiss.dnd.model.levelPlan
 import com.wsturgiss.dnd.model.levelUp
 import com.wsturgiss.dnd.model.signed
-import com.wsturgiss.dnd.model.speciesInfo
+import com.wsturgiss.dnd.model.hpPerLevel
 import com.wsturgiss.dnd.ui.ScrollPage
 import com.wsturgiss.dnd.ui.Section
 import com.wsturgiss.dnd.ui.Style
@@ -65,17 +65,12 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
         val die = plan.cls?.hitDie ?: hitDie(c.className)
         val average = die / 2 + 1
         val hit = if (useRoll) rolledHit ?: average else average
-        val boonCap = if (plan.epicBoon) 30 else 20
-        val budget = when {
-            plan.asi -> 2
-            plan.epicBoon -> 1
-            else -> 0
-        }
+        val budget = if (plan.asi) 2 else 0
         val made = Srd.creation(lightContext)
         val data = made.classes[c.className]
         val was = data?.levels?.getOrNull(plan.from - 1)
         val now = data?.levels?.getOrNull(plan.to - 1)
-        val subclassName = if (plan.to == 3 && c.subclass.isEmpty()) subclass ?: data?.subclass.orEmpty() else c.subclass
+        val subclassName = if (plan.to == data?.subclassLevel && c.subclass.isEmpty()) subclass ?: data?.subclass.orEmpty() else c.subclass
         val styleDue = now?.fightingStyle() == true && c.feats.none { it.note == "Fighting Style" }
         val moreCantrips = ((now?.cantrips ?: 0) - (was?.cantrips ?: 0)).coerceAtLeast(0)
         val moreSpells = ((now?.prepared ?: 0) - (was?.prepared ?: 0)).coerceAtLeast(0)
@@ -84,7 +79,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
             feats = ch.feats + listOfNotNull(fightingStyle?.takeIf { styleDue }?.let { Feat(it, "Fighting Style") }),
             spells = (ch.spells + newCantrips + newSpells).distinct(),
         )
-        val after = c.levelUp(hit, raise, expertise, boonCap)
+        val after = c.levelUp(hit, raise, expertise)
         val hpGain = after.maxHp - c.maxHp
 
         ScrollPage(
@@ -92,7 +87,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
             title = "Level up",
             onBack = { goBack(null) },
             action = LightBarButton.LightIcon(LightIcons.ACCEPT, contentDescription = "Level up", onClick = {
-                Store.edit { finish(it.levelUp(hit, raise, expertise, boonCap)) }
+                Store.edit { finish(it.levelUp(hit, raise, expertise)) }
                 goBack(null)
             }),
         ) {
@@ -114,7 +109,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                         }
                     }
                 }
-                if (plan.to == 3 && c.subclass.isEmpty()) {
+                if (plan.to == data?.subclassLevel && c.subclass.isEmpty()) {
                     TapRow(onClick = {
                         val srd = data.subclass.orEmpty()
                         navigateTo(
@@ -134,7 +129,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                 }
                 if (styleDue) {
                     TapRow(onClick = {
-                        val styles = made.fightingStyles
+                        val styles = data?.styles.orEmpty()
                         navigateTo(
                             screenFactory = { PickScreen(it, "Fighting style", styles.map { n -> Option(n) }, styles.indexOf(fightingStyle).takeIf { i -> i >= 0 }, null, Kind.Feats) },
                             resultCallback = { i -> fightingStyle = styles[i] },
@@ -173,9 +168,9 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                 T(rolledHit?.toString() ?: "?", Style.Mono, dim = rolledHit == null)
             }
             val con = after.mod(Ability.CON)
-            val dwarf = speciesInfo(c.species)?.hpPerLevel ?: 0
+            val dwarf = hpPerLevel(c.race, c.subrace)
             T(
-                "$hit ${signed(con)} CON" + (if (dwarf > 0) " +$dwarf ${c.species}" else "") +
+                "$hit ${signed(con)} CON" + (if (dwarf > 0) " +$dwarf ${c.subrace}" else "") +
                     (if (con != c.mod(Ability.CON)) " +${(con - c.mod(Ability.CON)) * plan.from} for earlier levels" else "") +
                     "  =  +$hpGain HP, max ${after.maxHp}",
                 Style.Small,
@@ -184,10 +179,9 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
             )
 
             if (budget > 0) {
-                Section(if (plan.epicBoon) "Epic Boon" else "Ability scores")
+                Section("Ability scores")
                 T(
-                    if (plan.epicBoon) "+1 to one score, up to 30. Taking a different boon? Leave these and note it."
-                    else "+2 to one score or +1 to two, up to 20. Taking a feat instead? Leave these and note it.",
+                    "+2 to one score or +1 to two, up to 20. Taking a feat instead? Leave these and note it.",
                     Style.Small,
                     dim = true,
                 )
@@ -199,7 +193,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                     TapRow(onClick = {
                         // each tap adds one, up to the budget and the cap; past either it goes back to none
                         val next = r + 1
-                        raise = if (spent - r + next <= budget && now + next <= boonCap) raise + (a to next) else raise - a
+                        raise = if (spent - r + next <= budget && now + next <= 20) raise + (a to next) else raise - a
                     }) {
                         T(a.short + "  ", Style.Mono)
                         T(a.long, Style.Body, Modifier.weight(1f))

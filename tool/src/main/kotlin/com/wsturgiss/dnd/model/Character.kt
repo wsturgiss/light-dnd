@@ -1,7 +1,9 @@
 package com.wsturgiss.dnd.model
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 enum class Ability(val short: String, val long: String) {
     STR("STR", "Strength"),
@@ -66,7 +68,7 @@ data class Item(
     val equipped: Boolean = false,
 )
 
-/** A feat taken, by its Look up name, and what it was taken for ("Cleric" for Magic Initiate). */
+/** A feat taken, by its Look up name, and what it was taken for ("Fighting Style"). */
 @Serializable
 data class Feat(val name: String, val note: String = "")
 
@@ -76,15 +78,16 @@ data class Slots(val max: Int = 0, val used: Int = 0) {
     val left: Int get() = (max - used).coerceAtLeast(0)
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Character(
     val name: String = "Nameless",
     val className: String = "Fighter",
     val level: Int = 1,
-    /** From the builder; blank on characters made before it, or by hand. */
-    val species: String = "",
-    /** The species' sub-choice, as its Look up name ("Elven Lineage: High Elf"); blank for none. */
-    val lineage: String = "",
+    /** From the builder; blank on characters made before it, or by hand. Saves from the 2024 rules called it species. */
+    @JsonNames("species") val race: String = "",
+    /** The subrace, as its Look up name ("High Elf"); blank for none. Was the 2024 lineage. */
+    @JsonNames("lineage") val subrace: String = "",
     val background: String = "",
     /** Chosen at 3rd level; blank before. */
     val subclass: String = "",

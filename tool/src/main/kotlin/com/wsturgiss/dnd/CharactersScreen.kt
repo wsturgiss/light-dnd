@@ -40,7 +40,7 @@ class CharactersScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(se
                     Column(Modifier.weight(1f)) {
                         T(c.name, Style.Banner, maxLines = 1)
                         T(
-                            listOf("Level ${c.level}", c.species, c.className).filter { it.isNotEmpty() }.joinToString(" "),
+                            listOf("Level ${c.level}", c.race, c.className).filter { it.isNotEmpty() }.joinToString(" "),
                             Style.Small,
                             dim = true,
                         )

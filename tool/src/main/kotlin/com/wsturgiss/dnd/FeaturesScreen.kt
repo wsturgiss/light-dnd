@@ -19,7 +19,6 @@ import com.wsturgiss.dnd.model.Kind
 import com.wsturgiss.dnd.model.Srd
 import com.wsturgiss.dnd.model.Store
 import com.wsturgiss.dnd.model.Use
-import com.wsturgiss.dnd.model.choiceName
 import com.wsturgiss.dnd.model.featuresTo
 import com.wsturgiss.dnd.model.plainName
 import com.wsturgiss.dnd.ui.KeyValueRow
@@ -40,7 +39,7 @@ fun usePips(spent: Int, max: Int): String = if (max > 6) "" else "[x]".repeat(sp
 
 /**
  * Everything the character can do that isn't a number: limited uses first (Second Wind, Rage, …),
- * then species traits, feats, class features, languages and training. Each opens its full rules
+ * then racial traits, feats, class features, languages and training. Each opens its full rules
  * in Look up. Changed under Sheet › Edit.
  */
 class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
@@ -64,14 +63,18 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
                 T("Tap to spend one, the count to get one back. Each comes back as marked under it.", Style.Small, dim = true, modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()))
             }
 
-            Section(c.species.ifEmpty { "Species" })
-            val species = made.species[c.species]
-            if (species == null) {
-                T("No species set. Pencil, top right.", Style.Body, dim = true)
-            } else {
-                species.traits.forEach { trait -> Link(trait, null) { openEntry(Kind.Species, c.species) } }
-                if (c.lineage.isNotEmpty()) Link(choiceName(c.lineage), species.choice) { openEntry(Kind.Species, c.lineage) }
-                else species.choice?.let { T("No ${it.lowercase()} chosen yet.", Style.Small, dim = true) }
+            Section(c.race.ifEmpty { "Race" })
+            val race = made.species[c.race]
+            when {
+                c.race.isEmpty() -> T("No race set. Pencil, top right.", Style.Body, dim = true)
+                race == null -> T("${c.race} isn't a race in the SRD 5.1. Its traits are in the book; note them under Notes.", Style.Small, dim = true)
+                else -> {
+                    // the SRD's Human has no named traits; its entry is still worth a tap
+                    if (race.traits.isEmpty()) Link(c.race, "race") { openEntry(Kind.Races, c.race) }
+                    race.traits.forEach { trait -> Link(trait, null) { openEntry(Kind.Races, c.race) } }
+                    if (c.subrace.isNotEmpty()) Link(c.subrace, race.choice) { openEntry(Kind.Races, c.subrace) }
+                    else race.choice?.let { T("No ${it.lowercase()} chosen yet.", Style.Small, dim = true) }
+                }
             }
 
             Section("Feats")

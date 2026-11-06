@@ -170,7 +170,11 @@ object DdbImport {
         d["traits"].obj?.forEach { (k, v) -> v.str?.takeIf { it.isNotBlank() }?.let { notes += "${label(k)}:\n$it" } }
 
         val race = d["race"].obj
-        val speciesName = race?.get("baseName").str?.takeIf { speciesInfo(it) != null } ?: race?.get("fullName").str ?: race?.get("baseName").str
+        // a subrace comes as its own race on D&D Beyond: Hill Dwarf, whose base race is Dwarf
+        val sub = race?.get("isSubRace").bool == true
+        val raceName = (if (sub) race?.get("baseRaceName").str else null) ?: race?.get("baseName").str?.takeIf { raceInfo(it) != null }
+            ?: race?.get("fullName").str ?: race?.get("baseName").str
+        val subraceName = if (sub) race?.get("fullName").str?.takeIf { it != raceName } else null
         val background = d["background"].obj?.let { b ->
             b.obj("definition")?.get("name").str ?: b.obj("customBackground")?.get("name").str
         }
@@ -179,9 +183,10 @@ object DdbImport {
             name = d["name"].str?.takeIf { it.isNotBlank() } ?: "Nameless",
             className = className,
             level = level,
-            species = speciesName.orEmpty(),
+            race = raceName.orEmpty(),
+            subrace = subraceName.orEmpty(),
             background = background.orEmpty(),
-            subclass = if (level >= 3) subclass else "",
+            subclass = subclass,
             feats = feats,
             languages = languages,
             training = training,
@@ -194,7 +199,7 @@ object DdbImport {
             wearing = wornArmor.firstOrNull(),
             shield = shield,
             acBonus = acBonus,
-            speed = race?.obj("weightSpeeds")?.obj("normal")?.get("walk").int ?: speciesInfo(speciesName.orEmpty())?.speed ?: 30,
+            speed = race?.obj("weightSpeeds")?.obj("normal")?.get("walk").int ?: raceInfo(raceName.orEmpty())?.speed ?: 30,
             spells = spells,
             items = items,
             coins = coins,
