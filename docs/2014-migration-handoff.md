@@ -22,11 +22,13 @@ To regenerate and check the data:
 
 - The builder and model (this commit): 2014 races and subraces (`RACES` in `Rules.kt`, tested against `creation.json`), Acolyte or a typed background, no origin feat, Versatile, Magic Initiate or Epic Boon. ASIs at 19, 2014 Expertise, no half-caster slots at 1st, prepared counts and the Wizard spellbook, subclass at `subclassLevel`, fighting styles from `ClassData.styles`. `Character.race`/`subrace` read old `species`/`lineage` keys; `to2014()` maps lineages (unmatched ones go to notes). The D&D Beyond import maps race and subrace. Checked with light-verify on emulator-5556 (partly verified: old saves and imports were unit-tested only).
 
+- The six spells whose 5e-bits text was wrong (Fire Shield, Hold Monster, Magic Mouth, See Invisibility, Shillelagh, Water Breathing) now use the PDF's wording from `data/srd51_spell_text.json`. `check_srd51.py` checks each paragraph in order against the PDF, and the spells floor is now 100% (319/319). Checked on emulator-5556.
+
 ## Next
-- The 6 spells listed under Known data limits: take their text from the PDF.
-- Optional, not in the SRD: more backgrounds can only be typed in; the brief says not to invent them.
+Nothing left from the brief. Optional: more backgrounds can only be typed in, since the SRD 5.1 has only Acolyte and the brief says not to invent them.
 
 ## Known data limits
-- **Spells:** 6 have 5e-bits wording that differs from the PDF: Fire Shield, Hold Monster, Magic Mouth, See Invisibility, Shillelagh and Water Breathing. The fix is to take their text from the PDF; `check_srd51.py` lists them.
+- **Spells:** 5e-bits' text for 6 spells was wrong. `data/srd51_spell_text.json` supplies the PDF's text for those; `build_srd.py` stops if one of its names isn't in 5e-bits.
+- **Other kinds:** `check_srd51.py` still lists a few entries per kind whose wording or name differs from the PDF. Examples are the arcane focus items, the monk and damage-type rules, and four monster traits. All are above their floors.
 - **Starting gear:** option A takes every (a), option B every (b). That's legal, but not every mix is offered.
 - **Lucky:** the SRD 5.1 has no Lucky feat. Luck Points in `Uses.kt` only show if an import adds a feat named Lucky.

@@ -81,6 +81,21 @@ class Srd51Test {
     }
 
     @Test
+    fun spellsWith5eBitsTextWrongReadAsThePdf() {
+        val spells = json.decodeFromString<List<JsonObject>>(java.io.File("src/main/assets/srd/spells.json").readText())
+            .associate { it.getValue("n").jsonPrimitive.content to it.getValue("b").jsonPrimitive.content }
+        assertTrue("This spell has no effect on undead." in spells.getValue("Hold Monster"))
+        assertTrue("spell slot of 6th level or higher" in spells.getValue("Hold Monster"))
+        assertTrue("worth at least 10 gp" in spells.getValue("Magic Mouth"))
+        assertTrue("Thin and wispy flames wreathe your body" in spells.getValue("Fire Shield"))
+        assertTrue("you can see into the Ethereal Plane" in spells.getValue("See Invisibility"))
+        assertTrue("normal mode of respiration" in spells.getValue("Water Breathing"))
+        assertTrue("club or quarterstaff you are holding" in spells.getValue("Shillelagh"))
+        // the machine-translated 5e-bits wording is gone
+        assertTrue(spells.values.none { "level 6 or higher location" in it || "10 inches" in it || "heat shield" in it })
+    }
+
+    @Test
     fun a2024SaveGetsThe2014ArmorName() {
         val old = Character(wearing = "Half-Plate Armor", items = listOf(Item(1, "Half-Plate Armor", weight = 40.0)))
         val now = old.to2014()

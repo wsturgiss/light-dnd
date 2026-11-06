@@ -68,9 +68,22 @@ def ordinal(n):
     return {1: "1st", 2: "2nd", 3: "3rd"}.get(n, f"{n}th")
 
 
+# Spells whose 5e-bits text differs from the SRD 5.1 PDF, with the PDF's wording (checked by check_srd51.py).
+SPELL_TEXT = pathlib.Path(__file__).resolve().parent / "srd51_spell_text.json"
+
+
 def spells(src):
+    fixes = {k: v for k, v in json.loads(SPELL_TEXT.read_text()).items() if not k.startswith("_")}
+    unknown = set(fixes) - {s["name"] for s in src}
+    if unknown:
+        sys.exit(f"srd51_spell_text.json names spells 5e-bits doesn't have: {sorted(unknown)}")
     out = []
     for s in src:
+        fix = fixes.get(s["name"])
+        if fix:
+            s = {**s, **{k: v for k, v in fix.items() if k in ("desc", "higher_level")}}
+            if "material" in fix:
+                s["material"] = fix["material"][0].upper() + fix["material"][1:]
         level = s["level"]
         school = s["school"]["name"]
         kind = f"{school} cantrip" if level == 0 else f"{ordinal(level)}-level {school.lower()}"

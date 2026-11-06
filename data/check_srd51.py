@@ -5,7 +5,8 @@
     pdftotext /tmp/SRD_CC_v5.1.pdf /tmp/srd.txt
     ./data/check_srd51.py /tmp/srd.txt
 
-For every entry in tool/src/main/assets/srd/*.json it looks for the opening words of the
+First, every sentence of data/srd51_spell_text.json (the PDF wording used for spells whose
+5e-bits text is wrong) must be in the PDF. Then, for every entry in tool/src/main/assets/srd/*.json it looks for the opening words of the
 entry's own prose (or, for an entry with none, its name) in the PDF's text, with spacing, case
 and punctuation evened out. It prints how many of each kind were found and every miss, and exits 1 if any
 kind falls below its floor, so 2024 text (or anything not in the SRD 5.1) can't slip in.
@@ -19,7 +20,7 @@ ASSETS = pathlib.Path(__file__).resolve().parent.parent / "tool/src/main/assets/
 
 # Fraction of entries whose name and opening words must be found. Below 1.0 only where 5e-bits'
 # wording is known to differ from the PDF's (monster stat lines, rules rewritten as markdown).
-FLOORS = {"spells": 0.97, "monsters": 0.9, "conditions": 1.0, "magic-items": 0.97, "equipment": 0.8,
+FLOORS = {"spells": 1.0, "monsters": 0.9, "conditions": 1.0, "magic-items": 0.97, "equipment": 0.8,
           "races": 1.0, "backgrounds": 1.0, "feats": 1.0, "features": 0.9, "rules": 0.8}
 
 # Names the tool gives that the PDF writes another way.
@@ -53,9 +54,48 @@ def opening(body, words=8):
     return None
 
 
+SPELL_TEXT = pathlib.Path(__file__).resolve().parent / "srd51_spell_text.json"
+
+
+def in_order(sentences, pdf, gap=800):
+    """The sentences appear in the PDF one after another, each within [gap] characters of the last
+    (a column or page break can come between them). Short sentences recur across spells, so
+    finding each one somewhere isn't enough."""
+    first = norm(sentences[0])
+    start = pdf.find(first)
+    while start != -1:
+        at, ok = start + len(first), True
+        for sentence in sentences[1:]:
+            i = pdf.find(norm(sentence), at - 1)
+            if i == -1 or i - at > gap:
+                ok = False
+                break
+            at = i + len(norm(sentence))
+        if ok:
+            return True
+        start = pdf.find(first, start + 1)
+    return False
+
+
+def check_spell_text(pdf):
+    """The PDF wording build_srd.py puts in place of 5e-bits' must be the PDF's, paragraph by paragraph."""
+    fixes = {k: v for k, v in json.loads(SPELL_TEXT.read_text()).items() if not k.startswith("_")}
+    misses = []
+    for name, fix in fixes.items():
+        for part in fix.get("desc", []) + fix.get("higher_level", []) + [fix.get("material", "")]:
+            sentences = [x for x in re.split(r"(?<=[.!?])\s+", part) if x.strip()]
+            if sentences and not in_order(sentences, pdf):
+                misses.append((name, part))
+    total = len(fixes)
+    print(f"{'spell text':12} {total - len({n for n, _ in misses}):4}/{total:<4} PDF wordings found whole in the SRD 5.1 text")
+    for n, part in misses:
+        print(f"    missing paragraph: {n}  [{part[:60]}]")
+    return bool(misses)
+
+
 def main():
     pdf = norm(pathlib.Path(sys.argv[1]).read_text(errors="replace"))
-    failed = False
+    failed = check_spell_text(pdf)
     for path in sorted(ASSETS.glob("*.json")):
         kind = path.stem
         if kind not in FLOORS:
