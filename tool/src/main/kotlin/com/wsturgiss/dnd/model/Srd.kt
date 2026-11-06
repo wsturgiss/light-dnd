@@ -28,18 +28,19 @@ enum class Kind(val file: String, val label: String, val one: String) {
     Conditions("conditions", "Conditions", "condition"),
     MagicItems("magic-items", "Magic items", "magic item"),
     Equipment("equipment", "Equipment", "item"),
-    Species("species", "Species", "species"),
+    Species("races", "Races", "race"),
+    Backgrounds("backgrounds", "Backgrounds", "background"),
     Feats("feats", "Feats", "feat"),
     Features("features", "Class features", "class feature"),
     Rules("rules", "Rules", "rule"),
     ;
 
     companion object {
-        fun ofFile(file: String?): Kind? = entries.find { it.file == file }
+        fun ofFile(file: String?): Kind? = if (file == "species") Species else entries.find { it.file == file }
     }
 }
 
-/** The bundled SRD 5.2, loaded a list at a time on first use and kept for the life of the process. */
+/** The bundled SRD 5.1 (2014 rules), loaded a list at a time on first use and kept for the life of the process. */
 object Srd {
     private val json = Json { ignoreUnknownKeys = true }
     private val cache = ConcurrentHashMap<Kind, List<Entry>>()

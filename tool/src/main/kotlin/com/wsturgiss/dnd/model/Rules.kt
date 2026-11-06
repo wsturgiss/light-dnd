@@ -200,7 +200,7 @@ val ARMOR: List<Armor> = listOf(
     Armor("Chain Shirt", 13, ArmorWeight.Medium, 14.0),
     Armor("Scale Mail", 14, ArmorWeight.Medium, 45.0, stealthDisadvantage = true),
     Armor("Breastplate", 14, ArmorWeight.Medium, 20.0),
-    Armor("Half-Plate Armor", 15, ArmorWeight.Medium, 40.0, stealthDisadvantage = true),
+    Armor("Half Plate Armor", 15, ArmorWeight.Medium, 40.0, stealthDisadvantage = true),
     Armor("Ring Mail", 14, ArmorWeight.Heavy, 40.0, stealthDisadvantage = true),
     Armor("Chain Mail", 16, ArmorWeight.Heavy, 55.0, stealthDisadvantage = true),
     Armor("Splint Armor", 17, ArmorWeight.Heavy, 60.0, stealthDisadvantage = true),
@@ -598,7 +598,7 @@ class Building(val draft: Draft, val made: Creation) {
 
     val feats: List<Feat>
         get() = listOfNotNull(
-            backgroundData?.let { Feat(it.feat, if (it.feat == INITIATE_FEAT) it.note ?: "" else "") },
+            backgroundData?.feat?.let { f -> Feat(f, if (f == INITIATE_FEAT) backgroundData?.note ?: "" else "") },
             draft.versatileFeat?.let { Feat(it, if (it == INITIATE_FEAT) draft.initiateList else "") },
             draft.fightingStyle?.takeIf { needsFightingStyle }?.let { Feat(it, "Fighting Style") },
         )

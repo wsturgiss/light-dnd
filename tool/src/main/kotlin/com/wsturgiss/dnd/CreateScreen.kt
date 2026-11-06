@@ -182,8 +182,8 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
 
             Section("Feats")
             b.backgroundData?.let { bd ->
-                KeyValueRow("${d.background}", bd.feat + (bd.note?.takeIf { bd.feat == INITIATE_FEAT }?.let { " ($it)" } ?: ""), valueStyle = Style.Body, onClick = {
-                    openEntry(Kind.Feats, bd.feat)
+                KeyValueRow("${d.background}", (bd.feat ?: bd.feature ?: "") + (bd.note?.takeIf { bd.feat == INITIATE_FEAT }?.let { " ($it)" } ?: ""), valueStyle = Style.Body, onClick = {
+                    if (bd.feat != null) openEntry(Kind.Feats, bd.feat) else openEntry(Kind.Backgrounds, d.background)
                 })
             }
             if (d.species == "Human") {

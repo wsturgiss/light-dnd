@@ -247,7 +247,7 @@ object DdbImport {
         } ?: emptyList()
     }
 
-    /** "Plate" → Plate Armor, "Half Plate" → Half-Plate Armor: the sheet's armor of that name. */
+    /** "Plate" → Plate Armor, "Half Plate" → Half Plate Armor: the sheet's armor of that name. */
     private fun armorFor(name: String): Armor? {
         fun norm(s: String) = s.lowercase().replace("armor", "").filter { it.isLetter() }
         val n = norm(name.substringBefore(","))

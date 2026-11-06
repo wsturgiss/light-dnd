@@ -134,7 +134,7 @@ object Store {
             s.characters.isEmpty() -> s.copy(characters = listOf(SAMPLE), active = 0)
             else -> s.copy(active = s.active.coerceIn(s.characters.indices), single = null)
         }
-        return list.copy(characters = list.characters.map { it.fromTypedAc() })
+        return list.copy(characters = list.characters.map { it.fromTypedAc().to2014() })
     }
 
     fun edit(change: (Character) -> Character) {
