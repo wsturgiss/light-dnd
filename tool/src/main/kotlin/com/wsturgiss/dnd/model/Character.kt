@@ -112,6 +112,10 @@ data class Character(
     val items: List<Item> = emptyList(),
     val coins: Map<Coin, Int> = emptyMap(),
     val inspiration: Boolean = false,
+    /** Uses spent since they came back, by [Use.name]: the class's own, Hit Dice and [extraUses]. */
+    val spent: Map<String, Int> = emptyMap(),
+    /** Limited uses the player added: a feat, a magic item's charges, anything the class rules don't cover. */
+    val extraUses: List<Use> = emptyList(),
     /** Free text: what an import couldn't fit on the sheet, backstory, anything. */
     val notes: String = "",
 ) {
@@ -171,10 +175,48 @@ data class Character(
     /** Temporary hit points don't stack: you keep whichever is higher. */
     fun withTemp(amount: Int): Character = copy(tempHp = maxOf(tempHp, amount))
 
+    /** The class's limited uses for this level, then the ones the player added. Hit Dice are apart, in [hitDice]. */
+    val uses: List<Use>
+        get() {
+            val own = classUses(className, level, scores)
+            return own + extraUses.filter { e -> own.none { it.name == e.name } }
+        }
+
+    val hitDice: Use get() = hitDiceUse(level)
+
+    fun left(u: Use): Int = (u.max - (spent[u.name] ?: 0)).coerceIn(0, u.max)
+
+    /** Spends [n] of the use called [name] (a negative [n] gives them back), within 0 and its maximum. */
+    fun spend(name: String, n: Int = 1): Character {
+        val u = (uses + hitDice).find { it.name == name } ?: return this
+        val now = ((spent[name] ?: 0) + n).coerceIn(0, u.max)
+        return copy(spent = if (now == 0) spent - name else spent + (name to now))
+    }
+
+    /**
+     * A short rest: uses that come back on one do, those that give one back do, and a Warlock's
+     * Pact Magic slots refill. Hit Dice are spent during it, not given back by it.
+     */
+    fun shortRest(): Character {
+        val back = uses.associate { u ->
+            u.name to when (u.recovery) {
+                Recovery.Short -> 0
+                Recovery.ShortOne -> ((spent[u.name] ?: 0) - 1).coerceAtLeast(0)
+                Recovery.Long -> spent[u.name] ?: 0
+            }
+        }
+        return copy(
+            spent = (spent + back).filterValues { it > 0 },
+            slots = if (classInfo(className)?.caster == Caster.Pact) slots.map { it.copy(used = 0) } else slots,
+        )
+    }
+
+    /** All hit points, slots, Hit Dice and uses back; temporary hit points end. */
     fun longRest(): Character = copy(
         hp = maxHp,
         tempHp = 0,
         slots = slots.map { it.copy(used = 0) },
+        spent = emptyMap(),
     )
 }
 

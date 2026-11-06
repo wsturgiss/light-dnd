@@ -26,7 +26,10 @@ import com.wsturgiss.dnd.model.Srd
 import com.wsturgiss.dnd.model.Kind
 import com.wsturgiss.dnd.model.Feat
 import com.wsturgiss.dnd.model.choiceName
+import com.wsturgiss.dnd.model.Recovery
 import com.wsturgiss.dnd.model.Training
+import com.wsturgiss.dnd.model.Use
+import com.wsturgiss.dnd.model.classUses
 import com.wsturgiss.dnd.model.signed
 import com.wsturgiss.dnd.ui.KeyValueRow
 import com.wsturgiss.dnd.ui.ScrollPage
@@ -136,6 +139,9 @@ class EditScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                         else -> Store.edit { it.copy(subclass = options[i].label) }
                     }
                 }
+            })
+            KeyValueRow("Other uses", c.extraUses.size.let { if (it == 0) "none" else "$it" }, onClick = {
+                navigateTo(screenFactory = { UsesEditScreen(it) })
             })
             KeyValueRow("Feats", c.feats.joinToString(", ") { it.name }.ifEmpty { "none" }, valueStyle = Style.Small, onClick = {
                 val all = made.feats.values.flatten()
@@ -260,6 +266,63 @@ class SlotsEditScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sea
         val table = if (cls != null && cls.caster != Caster.None) slotsFor(cls, c.level) else FULL_CASTER_SLOTS[c.level.coerceIn(1, 20) - 1]
         return c.copy(slots = List(9) { i -> Slots(table.getOrElse(i) { 0 }, 0) })
     }
+}
+
+/**
+ * Limited uses the class rules don't give: a feat, a magic item's charges, a boon. They sit with
+ * the class's own under Features › Uses and come back on the rest picked here.
+ */
+class UsesEditScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
+
+    @Composable
+    override fun Content() {
+        val save by Store.state.collectAsState()
+        val c = save.character
+        ScrollPage(scroll, title = "Other uses", onBack = { goBack(null) }) {
+            val own = classUses(c.className, c.level, c.scores)
+            if (own.isNotEmpty()) {
+                T("${c.className} ${c.level} has ${own.joinToString(", ") { it.name }} already, worked out from the level.", Style.Small, dim = true, modifier = Modifier.padding(vertical = 0.5f.gridUnitsAsDp()))
+            }
+            c.extraUses.forEachIndexed { i, u ->
+                KeyValueRow(u.name, "${u.max}  ${u.recovery.short}", { change(i, u) }, valueStyle = Style.MonoSmall)
+            }
+            TapRow(onClick = ::add) {
+                T("Add a use", Style.Body, Modifier.weight(1f))
+                T("+", Style.Heading, dim = true)
+            }
+        }
+    }
+
+    private val recoveries = Recovery.entries.map { Option(it.label.replaceFirstChar { c -> c.uppercase() }) }
+
+    private fun add() = askText("Name it") { name ->
+        if (Store.character.uses.any { it.name.equals(name, ignoreCase = true) }) return@askText
+        askNumber(NumberRequest(title = "$name: how many uses", maxDigits = 3)) { r ->
+            if (r.value <= 0) return@askNumber
+            navigateTo(
+                screenFactory = { PickScreen(it, "Comes back on", recoveries, Recovery.Long.ordinal) },
+                resultCallback = { k -> Store.edit { ch -> ch.copy(extraUses = ch.extraUses + Use(name, r.value, Recovery.entries[k])) } },
+            )
+        }
+    }
+
+    private fun change(i: Int, u: Use) {
+        val options = listOf(Option("Uses", "${u.max}")) + recoveries + Option("Remove")
+        navigateTo(
+            screenFactory = { PickScreen(it, u.name, options, 1 + u.recovery.ordinal) },
+            resultCallback = { k ->
+                when (k) {
+                    0 -> askNumber(NumberRequest(title = "${u.name}: how many uses", initial = u.max, maxDigits = 3)) { r ->
+                        if (r.value > 0) replace(i, u.copy(max = r.value))
+                    }
+                    options.lastIndex -> Store.edit { ch -> ch.copy(extraUses = ch.extraUses.filterIndexed { j, _ -> j != i }, spent = ch.spent - u.name) }
+                    else -> replace(i, u.copy(recovery = Recovery.entries[k - 1]))
+                }
+            },
+        )
+    }
+
+    private fun replace(i: Int, u: Use) = Store.edit { ch -> ch.copy(extraUses = ch.extraUses.mapIndexed { j, old -> if (j == i) u else old }) }
 }
 
 /** A yes/no question. Returns true for yes, null for back. */

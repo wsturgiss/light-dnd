@@ -1,9 +1,13 @@
 package com.wsturgiss.dnd
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.LightBarButton
@@ -14,6 +18,7 @@ import com.wsturgiss.dnd.model.Creation
 import com.wsturgiss.dnd.model.Kind
 import com.wsturgiss.dnd.model.Srd
 import com.wsturgiss.dnd.model.Store
+import com.wsturgiss.dnd.model.Use
 import com.wsturgiss.dnd.model.choiceName
 import com.wsturgiss.dnd.model.featuresTo
 import com.wsturgiss.dnd.model.plainName
@@ -29,9 +34,13 @@ fun classFeatures(c: Character, made: Creation): List<Pair<Int, String>> {
     return data.featuresTo(c.level, withSubclass = c.subclass.isNotEmpty() && c.subclass == data.subclass)
 }
 
+/** `[x][x][ ][ ]`, spent on the left, while it fits on a row; past that the count says it alone. */
+fun usePips(spent: Int, max: Int): String = if (max > 6) "" else "[x]".repeat(spent.coerceIn(0, max)) + "[ ]".repeat((max - spent).coerceIn(0, max))
+
 /**
- * Everything the character can do that isn't a number: species traits, feats, class features,
- * languages and training. Each opens its full rules in Look up. Changed under Sheet › Edit.
+ * Everything the character can do that isn't a number: limited uses first (Second Wind, Rage, …),
+ * then species traits, feats, class features, languages and training. Each opens its full rules
+ * in Look up. Changed under Sheet › Edit.
  */
 class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
 
@@ -47,6 +56,13 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
             onBack = { goBack(null) },
             action = LightBarButton.LightIcon(LightIcons.PENCIL, onClick = { navigateTo(screenFactory = { EditScreen(it) }) }),
         ) {
+            val uses = c.uses
+            if (uses.isNotEmpty()) {
+                Section("Uses")
+                uses.forEach { u -> UseRow(c, u) }
+                T("Tap to spend one, the count to get one back. Rest gives them back.", Style.Small, dim = true, modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()))
+            }
+
             Section(c.species.ifEmpty { "Species" })
             val species = made.species[c.species]
             if (species == null) {
@@ -83,6 +99,34 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
             T("", Style.Small, modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()))
         }
     }
+
+    /**
+     * Name over pips on the left, tapped to spend one; count over when it comes back on the right,
+     * tapped to get one back. A pool (Lay On Hands) asks how much instead.
+     */
+    @Composable
+    private fun UseRow(c: Character, u: Use) {
+        val left = c.left(u)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TapRow(onClick = { if (u.pool) spendFromPool(u, left) else Store.edit { it.spend(u.name) } }, Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
+                    T(u.name, Style.Body, maxLines = 1, dim = left == 0)
+                    val pips = if (u.pool) "" else usePips(u.max - left, u.max)
+                    T(pips.ifEmpty { if (u.pool) "tap to spend some" else "tap to spend one" }, if (pips.isEmpty()) Style.Small else Style.Mono, dim = pips.isEmpty(), maxLines = 1)
+                }
+            }
+            TapRow(onClick = { if (u.pool) spendFromPool(u, left) else Store.edit { it.spend(u.name, -1) } }, Modifier.weight(0.4f)) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    T(if (u.pool) "$left/${u.max}" else "$left/${u.max} +", Style.Mono)
+                    T(u.recovery.short, Style.Small, dim = true, maxLines = 1)
+                }
+            }
+        }
+    }
+
+    private fun spendFromPool(u: Use, left: Int) = askNumber(
+        NumberRequest(title = u.name, context = "$left of ${u.max} left. ${u.recovery.label.replaceFirstChar { it.uppercase() }} refills it.", actions = listOf("Spend", "Get back")),
+    ) { r -> Store.edit { it.spend(u.name, if (r.action == 0) r.value else -r.value) } }
 
     @Composable
     private fun Link(name: String, detail: String?, onClick: () -> Unit) {

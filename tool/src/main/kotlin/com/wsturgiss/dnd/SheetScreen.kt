@@ -17,6 +17,10 @@ import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.wsturgiss.dnd.model.Ability
+import com.wsturgiss.dnd.model.Caster
+import com.wsturgiss.dnd.model.HIT_DICE
+import com.wsturgiss.dnd.model.Recovery
+import com.wsturgiss.dnd.model.classInfo
 import com.wsturgiss.dnd.model.Kind
 import com.wsturgiss.dnd.model.Skill
 import com.wsturgiss.dnd.model.Store
@@ -72,7 +76,7 @@ class SheetScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedA
                 onClick = { navigateTo(screenFactory = { ConditionsScreen(it) }) },
                 valueStyle = Style.Small,
             )
-            KeyValueRow("Rest", "long · short", onClick = { navigateTo(screenFactory = { RestScreen(it) }) }, valueStyle = Style.Small)
+            KeyValueRow("Rest", "short · long  ·  ${c.left(c.hitDice)}/${c.hitDice.max} HD", onClick = { navigateTo(screenFactory = { RestScreen(it) }) }, valueStyle = Style.Small)
 
             Section("Abilities")
             // three equal columns: ability and score, check, save; the numbers right-aligned under their headers
@@ -155,20 +159,55 @@ class SheetScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedA
     }
 }
 
-/** A long rest puts HP and spell slots back. */
+/**
+ * Rests. A short rest spends Hit Dice to heal, then gives back what comes back on one; a long
+ * rest puts HP, slots, Hit Dice and every use back.
+ */
 class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
 
     @Composable
     override fun Content() {
         val save by Store.state.collectAsState()
         val c = save.character
+        val hd = c.hitDice
+        val hdLeft = c.left(hd)
+        val die = "d${hitDie(c.className)}${signed(c.mod(Ability.CON))}"
         ScrollPage(
             scroll,
             title = "Rest",
             onBack = { goBack(null) },
         ) {
+            Section("Short rest")
+            T("An hour. Spend Hit Dice to heal: each one rolls, then Heal by the total from the HP pad on the sheet.", Style.Body)
+            TapRow(onClick = if (hdLeft > 0) ({
+                Store.edit { it.spend(HIT_DICE) }
+                roll(die, "Hit Die")
+            }) else null) {
+                T("Spend a Hit Die", Style.Body, Modifier.weight(1f), dim = hdLeft == 0)
+                T("$die  ", Style.Mono, dim = hdLeft == 0)
+                T("$hdLeft/${hd.max}", Style.MonoSmall, dim = true)
+            }
+            TapRow(onClick = {
+                Store.edit { it.shortRest() }
+                goBack(null)
+            }) {
+                T("Take a short rest", Style.Body, Modifier.weight(1f))
+                T("›", Style.Heading, dim = true)
+            }
+            val back = c.uses.filter { it.recovery != Recovery.Long }
+            val pact = classInfo(c.className)?.caster == Caster.Pact
+            if (back.isNotEmpty() || pact) {
+                T(
+                    "Gives back: " + (back.map { if (it.recovery == Recovery.ShortOne) "1 ${it.name}" else it.name } +
+                        listOfNotNull("Pact Magic slots".takeIf { pact })).joinToString(", "),
+                    Style.Small,
+                    dim = true,
+                    modifier = Modifier.padding(top = 0.6f.gridUnitsAsDp()),
+                )
+            }
+
             Section("Long rest")
-            T("Eight hours. You regain all hit points and spell slots, and temporary hit points end.", Style.Body)
+            T("Eight hours. You regain all hit points, spell slots, Hit Dice and uses, and temporary hit points end.", Style.Body)
             TapRow(onClick = {
                 Store.edit { it.longRest() }
                 goBack(null)
@@ -177,25 +216,22 @@ class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                 T("›", Style.Heading, dim = true)
             }
             T(
-                "Now: HP ${c.hp}/${c.maxHp}" +
-                    c.slots.withIndex().filter { it.value.max > 0 }.joinToString("") { "  ·  ${ordinal(it.index + 1)} ${it.value.left}/${it.value.max}" },
+                (
+                    listOf("HP ${c.hp}/${c.maxHp}") +
+                        c.slots.withIndex().filter { it.value.max > 0 }.map { "${ordinal(it.index + 1)} ${it.value.left}/${it.value.max}" } +
+                        (c.uses + hd).map { "${it.name} ${c.left(it)}/${it.max}" }
+                    ).joinToString("  ·  ", prefix = "Now: "),
                 Style.Small,
                 dim = true,
                 modifier = Modifier.padding(top = 0.6f.gridUnitsAsDp()),
             )
-            Section("Short rest")
-            T("An hour. Spend Hit Dice to heal: roll them on the dice screen, then Heal from the HP pad on the sheet.", Style.Body)
-            TapRow(onClick = { roll("d${hitDie(c.className)}${signed(c.mod(Ability.CON))}", "Hit Die") }) {
-                T("Roll a Hit Die", Style.Body, Modifier.weight(1f))
-                T("d${hitDie(c.className)}${signed(c.mod(Ability.CON))}", Style.Mono)
-            }
         }
     }
 }
 
 fun ordinal(n: Int) = when (n) { 1 -> "1st"; 2 -> "2nd"; 3 -> "3rd"; else -> "${n}th" }
 
-fun hitDie(className: String): Int = com.wsturgiss.dnd.model.classInfo(className)?.hitDie ?: 8
+fun hitDie(className: String): Int = classInfo(className)?.hitDie ?: 8
 
 /** Toggle conditions on yourself; the right column looks up what one does. */
 class ConditionsScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
