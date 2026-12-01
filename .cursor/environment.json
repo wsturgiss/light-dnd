@@ -1,0 +1,5 @@
+{
+  "name": "light-dnd",
+  "install": "[ ! -d '/agent/repos/light-dnd' ] || cd '/agent/repos/light-dnd' || exit $?; bash .cursor/install.sh",
+  "start": "[ ! -d '/agent/repos/light-dnd' ] || cd '/agent/repos/light-dnd' || exit $?; bash .cursor/start.sh"
+}
