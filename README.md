@@ -59,10 +59,10 @@ adb install -r tool/build/outputs/apk/debug/tool-debug.apk
 
 - Rules text: SRD 5.1 by Wizards of the Coast, CC-BY-4.0 (attributed on the
   About screen), via [5e-bits/5e-database](https://github.com/5e-bits/5e-database) (MIT).
-- MEK Sans and MEK Dings by [MEK.txt](https://www.mek.gallery/mektype). MEK Sans
-  is CC0 (MEK's letter); MEK Dings is unconfirmed, see `TODO.md`.
+- MEK Sans and MEK Dings (MonoMEK Dings) by [MEK.txt](https://type.mektxt.com/licences.html),
+  CC0 1.0 Universal (public domain).
 - PxPlus IBM VGA 8x16 from VileR's [Oldschool PC Font Pack](https://int10h.org/oldschool-pc-fonts/),
   CC BY-SA 4.0, unmodified.
 - Jacquard 24 by Sarah Cadigan-Fried, SIL OFL 1.1.
 
-The font pack's and Jacquard's licences ship in `tool/src/main/assets/licenses/`.
+The font licences ship in `tool/src/main/assets/licenses/`.
