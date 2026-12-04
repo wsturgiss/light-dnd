@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
-export ANDROID_HOME=/opt/android-sdk
-export ANDROID_SDK_ROOT=/opt/android-sdk
-export PATH="${JAVA_HOME}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/emulator:${PATH}"
+if [ -f "${HOME}/.config/light-dnd/env.sh" ]; then
+  # shellcheck source=/dev/null
+  source "${HOME}/.config/light-dnd/env.sh"
+elif [ -f /etc/profile.d/light-dnd.sh ]; then
+  # shellcheck source=/dev/null
+  source /etc/profile.d/light-dnd.sh
+else
+  export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
+  export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
+  export ANDROID_SDK_ROOT="${ANDROID_HOME}"
+  export PATH="${JAVA_HOME}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/emulator:${PATH}"
+fi
 
+USER_NAME="$(id -un)"
 if [ -e /dev/kvm ] && [ ! -w /dev/kvm ]; then
-  sudo setfacl -m "u:ubuntu:rw" /dev/kvm || sudo chmod a+rw /dev/kvm
+  if sudo -n true >/dev/null 2>&1; then
+    sudo setfacl -m "u:${USER_NAME}:rw" /dev/kvm || sudo chmod a+rw /dev/kvm
+  fi
 fi
 
 if adb devices 2>/dev/null | grep -E 'emulator-[0-9]+[[:space:]]+device' >/dev/null; then
@@ -30,9 +41,18 @@ wait_boot() {
 }
 
 install_lightos() {
-  local apk=/opt/light-os/LightOSEmulator.apk
-  if [ ! -f "${apk}" ]; then
-    echo "LightOS emulator apk is not at ${apk}; skipping system install"
+  local apk=""
+  for candidate in \
+    /opt/light-os/LightOSEmulator.apk \
+    "${HOME}/.local/share/light-os/LightOSEmulator.apk"
+  do
+    if [ -f "${candidate}" ]; then
+      apk="${candidate}"
+      break
+    fi
+  done
+  if [ -z "${apk}" ]; then
+    echo "LightOS emulator apk not found; skipping system install"
     return 0
   fi
   if adb shell pm path com.thelightphone.sdk.emulator 2>/dev/null | grep -q '^package:'; then
