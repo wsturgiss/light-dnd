@@ -23,10 +23,14 @@ import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightLazyScrollView
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import com.wsturgiss.dnd.model.CLASS_INFO
+import com.wsturgiss.dnd.model.Caster
 import com.wsturgiss.dnd.model.Entry
 import com.wsturgiss.dnd.model.Kind
+import com.wsturgiss.dnd.model.QUICK_RULES
 import com.wsturgiss.dnd.model.Srd
 import com.wsturgiss.dnd.model.Store
+import com.wsturgiss.dnd.model.bookPointer
 import com.wsturgiss.dnd.ui.GUTTER
 import com.wsturgiss.dnd.ui.Markup
 import com.wsturgiss.dnd.ui.Page
@@ -60,6 +64,10 @@ class LookupScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealed
                 }
             }
             Rule(Modifier.padding(vertical = 0.8f.gridUnitsAsDp()))
+            TapRow(onClick = { navigateTo(screenFactory = { HelpScreen(it) }) }) {
+                T("Quick rules & help", Style.Body, Modifier.weight(1f))
+                T("›", Style.Heading, dim = true)
+            }
             TapRow(onClick = { navigateTo(screenFactory = { AboutScreen(it) }) }) {
                 T("About & credits", Style.Body, dim = true)
             }
@@ -84,6 +92,7 @@ class EntryListScreen(
     initialQuery: String = "",
     classFilter: String? = null,
     private val pickForBag: Boolean = false,
+    private val pickForSpells: Boolean = false,
 ) : DndScreen<Unit>(sealedActivity) {
 
     private var query by mutableStateOf(initialQuery)
@@ -140,20 +149,118 @@ class EntryListScreen(
                             T("+ Something else (type a name)", Style.Body)
                         }
                     }
+                    if (pickForSpells) {
+                        TapRow(onClick = {
+                            navigateTo(
+                                screenFactory = { CustomSpellEditorScreen(it, "Add a spell", null, defaultName = query.trim()) },
+                                resultCallback = { r ->
+                                    if (r is CustomSpellEditResult.Saved) {
+                                        Store.edit { ch -> ch.copy(customSpells = ch.customSpells + r.spell) }
+                                        goBack(null)
+                                    }
+                                },
+                            )
+                        }) {
+                            T("+ Something else (not in SRD)", Style.Body)
+                        }
+                    }
                     T("${list.size} found", Style.Small, dim = true)
                     Rule(Modifier.padding(top = 0.3f.gridUnitsAsDp()))
                 }
-                LightLazyScrollView(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = GUTTER.gridUnitsAsDp()),
-                    listState = listScroll,
-                    uniformItemHeightGridUnits = ROW_UNITS,
-                ) {
-                    items(list, key = { "${it.first}/${it.second.name}" }) { (kind, e) ->
-                        EntryRow(kind, e, starred = kind == Kind.Spells && e.name in starred)
+                if (list.isEmpty()) {
+                    EmptySearchHelp(Modifier.weight(1f))
+                } else {
+                    LightLazyScrollView(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = GUTTER.gridUnitsAsDp()),
+                        listState = listScroll,
+                        uniformItemHeightGridUnits = ROW_UNITS,
+                    ) {
+                        items(list, key = { "${it.first}/${it.second.name}" }) { (kind, e) ->
+                            EntryRow(kind, e, starred = kind == Kind.Spells && e.name in starred)
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    /** Helpful, offline 0-found state: clear active filters, explain SRD scope, and offer 1-tap custom add. */
+    @Composable
+    private fun EmptySearchHelp(modifier: Modifier = Modifier) {
+        val q = query.trim()
+        val hasFilter = (isSpells && (spellClass != null || spellLevel >= 0)) || (isMonsters && crBucket > 0)
+        val allKinds = kinds.size > 1
+        Column(modifier.padding(horizontal = GUTTER.gridUnitsAsDp(), vertical = 0.6f.gridUnitsAsDp())) {
+            if (hasFilter) {
+                T("Nothing matched with the current filter.", Style.Body)
+                TapRow(onClick = {
+                    spellClass = null
+                    spellLevel = -1
+                    crBucket = 0
+                }) {
+                    T("Clear filters", Style.Body, Modifier.weight(1f))
+                    T("›", Style.Heading, dim = true)
+                }
+            } else {
+                T(
+                    if (q.isNotEmpty()) "\"$q\" isn't in the built-in SRD 5.1." else "Nothing here matches.",
+                    Style.Body,
+                )
+                T(
+                    bookPointer(kinds),
+                    Style.Small,
+                    dim = true,
+                    modifier = Modifier.padding(top = 0.3f.gridUnitsAsDp(), bottom = 0.6f.gridUnitsAsDp()),
+                )
+                if (q.isNotEmpty()) {
+                    if ((allKinds || Kind.Spells in kinds) && !pickForSpells) {
+                        TapRow(onClick = {
+                            navigateTo(
+                                screenFactory = { CustomSpellEditorScreen(it, "Add a spell", null, defaultName = q) },
+                                resultCallback = { r ->
+                                    if (r is CustomSpellEditResult.Saved) Store.edit { ch -> ch.copy(customSpells = ch.customSpells + r.spell) }
+                                },
+                            )
+                        }) {
+                            T("+ Add \"$q\" as a spell", Style.Body, Modifier.weight(1f), maxLines = 1)
+                        }
+                    }
+                    if (allKinds || Kind.Feats in kinds) {
+                        TapRow(onClick = {
+                            navigateTo(
+                                screenFactory = { FeatEditorScreen(it, "Add a feat", null, defaultName = q) },
+                                resultCallback = { r ->
+                                    if (r is FeatEditResult.Saved) Store.edit { ch -> ch.withFeatAdded(r.feat) }
+                                },
+                            )
+                        }) {
+                            T("+ Add \"$q\" as a feat", Style.Body, Modifier.weight(1f), maxLines = 1)
+                        }
+                    }
+                    if (allKinds || Kind.Features in kinds) {
+                        TapRow(onClick = {
+                            navigateTo(
+                                screenFactory = { CustomFeatureEditorScreen(it, "Add a feature", null, defaultName = q) },
+                                resultCallback = { r ->
+                                    if (r is CustomFeatureEditResult.Saved) Store.edit { ch -> ch.copy(customFeatures = ch.customFeatures + r.feature) }
+                                },
+                            )
+                        }) {
+                            T("+ Add \"$q\" as a feature", Style.Body, Modifier.weight(1f), maxLines = 1)
+                        }
+                    }
+                    if ((Kind.Equipment in kinds || Kind.MagicItems in kinds) && !allKinds && !pickForBag) {
+                        TapRow(onClick = { Store.addItem(q); goBack(null) }) {
+                            T("+ Add \"$q\" to your bag", Style.Body, Modifier.weight(1f), maxLines = 1)
+                        }
+                    }
+                }
+            }
+            TapRow(onClick = { navigateTo(screenFactory = { HelpScreen(it) }) }, Modifier.padding(top = 0.4f.gridUnitsAsDp())) {
+                T("Quick rules & help", Style.Body, Modifier.weight(1f), dim = true)
+                T("›", Style.Heading, dim = true)
             }
         }
     }
@@ -162,7 +269,15 @@ class EntryListScreen(
     private fun FilterRow() {
         Row(Modifier.fillMaxWidth()) {
             Filter("class", spellClass ?: "all", Modifier.weight(1f)) {
-                spellClass = if (spellClass == null) Store.character.className else null
+                val casters = CLASS_INFO.filter { it.caster != Caster.None }.map { it.name }
+                val mine = Store.character.className.takeIf { it in casters }
+                val ordered = listOfNotNull(mine) + casters.filter { it != mine }
+                val options = listOf(Option("All classes")) + ordered.map { Option(it) }
+                val selected = spellClass?.let { ordered.indexOf(it).takeIf { i -> i >= 0 }?.plus(1) } ?: 0
+                navigateTo(
+                    screenFactory = { PickScreen(it, "Spell list", options, selected) },
+                    resultCallback = { i -> spellClass = if (i == 0) null else ordered[i - 1] },
+                )
             }
             Filter("level", if (spellLevel < 0) "all" else if (spellLevel == 0) "cantrip" else spellLevel.toString(), Modifier.weight(1f)) {
                 spellLevel = if (spellLevel >= 9) -1 else spellLevel + 1
@@ -259,6 +374,43 @@ class EntryScreen(
             }
             Spacer(Modifier.height(0.8f.gridUnitsAsDp()))
             Markup(e.body, onRoll = { roll(it, e.name) })
+        }
+    }
+}
+
+/** Table-side cheat sheet of core SRD 5.1 rules, plus how to add non-SRD content. */
+class HelpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
+
+    @Composable
+    override fun Content() {
+        ScrollPage(scroll, title = "Quick rules & help", onBack = { goBack(null) }) {
+            Section("At the table")
+            QUICK_RULES.forEach { r ->
+                TapRow(onClick = { openEntry(r.kind, r.entryName) }) {
+                    Column(Modifier.weight(1f)) {
+                        T(r.label, Style.Body, maxLines = 1)
+                        T(r.detail, Style.Small, dim = true, maxLines = 1)
+                    }
+                    T("›", Style.Heading, dim = true)
+                }
+            }
+
+            Section("Not in the SRD?")
+            T(
+                "Only the free SRD 5.1 is built in (1 background, 1 general feat, 1 subclass per class, 319 spells).",
+                Style.Small,
+            )
+            T(
+                "To add anything from your books: use Spells › + for spells, Bag › + for items, Edit (pencil) for feats, custom features and limited uses, or \"Something else\" when picking a race, subrace, background or subclass.",
+                Style.Small,
+                modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
+            )
+            T(
+                "PHB chapters: Races Ch. 2 · Classes Ch. 3 · Backgrounds Ch. 4 · Gear Ch. 5 · Feats Ch. 6 · Spells Ch. 11.",
+                Style.Small,
+                dim = true,
+                modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
+            )
         }
     }
 }

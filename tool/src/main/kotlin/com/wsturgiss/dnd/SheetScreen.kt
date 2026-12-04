@@ -1,8 +1,8 @@
 package com.wsturgiss.dnd
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -84,29 +84,32 @@ class SheetScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedA
             KeyValueRow("Rest", "short · long  ·  ${c.left(c.hitDice)}/${c.hitDice.max} HD", onClick = { navigateTo(screenFactory = { RestScreen(it) }) }, valueStyle = Style.Small)
 
             Section("Abilities")
-            // three equal columns: ability and score, check, save; the numbers right-aligned under their headers
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                T("check", Style.Small, dim = true, modifier = Modifier.weight(1f), align = TextAlign.End)
-                T("save", Style.Small, dim = true, modifier = Modifier.weight(1f), align = TextAlign.End)
-            }
-            Ability.entries.forEach { a ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TapRow(onClick = { roll("d20${signed(c.mod(a))}", "${a.long} check") }, Modifier.weight(2f)) {
-                        T("${a.short} ${c.score(a).toString().padStart(2)}", Style.Mono, Modifier.weight(1f))
-                        T(signed(c.mod(a)), Style.Mono, Modifier.weight(1f), align = TextAlign.End)
-                    }
-                    TapRow(onClick = { roll("d20${signed(c.save(a))}", "${a.long} save") }, Modifier.weight(1f)) {
-                        // P: proficient, so the save adds the proficiency bonus
-                        T(
-                            "${if (a in c.saves) "P " else ""}${signed(c.save(a))}",
-                            Style.Mono,
-                            Modifier.weight(1f),
-                            align = TextAlign.End,
-                        )
+            Ability.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1f.gridUnitsAsDp())) {
+                    pair.forEach { a ->
+                        TapRow(onClick = { roll("d20${signed(c.mod(a))}", "${a.long} check") }, Modifier.weight(1f)) {
+                            T("${a.short} ${c.score(a).toString().padStart(2)}", Style.Mono, Modifier.weight(1f))
+                            T(signed(c.mod(a)), Style.Mono, align = TextAlign.End)
+                        }
                     }
                 }
             }
+
+            Section("Saving throws")
+            Ability.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1f.gridUnitsAsDp())) {
+                    pair.forEach { a ->
+                        TapRow(
+                            onClick = { roll("d20${signed(c.save(a))}", "${a.long} save") },
+                            Modifier.weight(1f),
+                        ) {
+                            T(a.short, Style.Mono, Modifier.weight(1f))
+                            T("${if (a in c.saves) "P " else ""}${signed(c.save(a))}", Style.Mono, align = TextAlign.End)
+                        }
+                    }
+                }
+            }
+            T("P proficient", Style.Small, dim = true, modifier = Modifier.padding(top = 0.3f.gridUnitsAsDp()))
 
             Section("Skills")
             val stealthDis = c.stealthDisadvantageFrom
@@ -209,7 +212,7 @@ class RestScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                 T("›", Style.Heading, dim = true)
             }
             val back = c.uses.filter { it.recovery == Recovery.Short && !it.unlimited }
-            val pact = classInfo(c.className)?.caster == Caster.Pact
+            val pact = c.effectiveCaster == Caster.Pact
             if (back.isNotEmpty() || pact) {
                 T(
                     "Gives back: " + (back.map { it.name } + listOfNotNull("Pact Magic slots".takeIf { pact })).joinToString(", "),

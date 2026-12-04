@@ -79,18 +79,43 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
 
             Section("Feats")
             if (c.feats.isEmpty()) T("None recorded.", Style.Body, dim = true)
-            c.feats.forEach { f -> Link(f.name, f.note.ifEmpty { null }) { openEntry(Kind.Feats, f.name) } }
+            c.feats.forEach { f ->
+                val detail = f.summary().ifEmpty { null }
+                Link(f.name, detail) {
+                    if (Srd.find(lightContext, Kind.Feats, f.name) != null) {
+                        openEntry(Kind.Feats, f.name)
+                    } else {
+                        val bonuses = f.copy(note = "").summary()
+                        navigateTo(screenFactory = { CustomDetailScreen(it, "Feat", f.name, bonuses.ifEmpty { "Custom feat" }, f.note) })
+                    }
+                }
+            }
 
             Section("${c.className} ${c.level}")
             if (c.subclass.isNotEmpty()) {
-                Link(c.subclass, "subclass") { openEntry(Kind.Features, c.subclass) }
+                if (Srd.find(lightContext, Kind.Features, c.subclass) != null) {
+                    Link(c.subclass, "subclass") { openEntry(Kind.Features, c.subclass) }
+                } else {
+                    KeyValueRow(c.subclass, "subclass", null, valueStyle = Style.Small)
+                }
             }
             val features = classFeatures(c, made)
-            if (features.isEmpty()) T("Nothing for this class in the SRD.", Style.Body, dim = true)
+            if (features.isEmpty() && c.customFeatures.isEmpty()) T("Nothing for this class in the SRD.", Style.Body, dim = true)
             features.forEach { (level, name) ->
                 TapRow(onClick = { openEntry(Kind.Features, name) }) {
                     T(level.toString().padStart(2) + "  ", Style.Mono, dim = true)
                     T(plainName(name), Style.Body, Modifier.weight(1f), maxLines = 1)
+                    T("›", Style.Heading, dim = true)
+                }
+            }
+            c.customFeatures.forEach { f ->
+                TapRow(onClick = {
+                    navigateTo(screenFactory = { CustomDetailScreen(it, "Feature", f.name, "Custom feature", f.note) })
+                }) {
+                    Column(Modifier.weight(1f)) {
+                        T(f.name, Style.Body, maxLines = 1)
+                        if (f.note.isNotBlank()) T(f.note, Style.Small, dim = true, maxLines = 2)
+                    }
                     T("›", Style.Heading, dim = true)
                 }
             }

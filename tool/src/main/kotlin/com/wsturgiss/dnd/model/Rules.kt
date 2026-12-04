@@ -21,7 +21,14 @@ import kotlinx.serialization.json.jsonPrimitive
  * a character both read from here.
  */
 
-enum class Caster { None, Full, Half, Pact }
+@Serializable
+enum class Caster(val label: String, val detail: String) {
+    None("None", "No spell slots"),
+    Third("Subclass caster", "1st–4th lvl slots from level 3"),
+    Half("Half caster", "1st–5th lvl slots from level 2"),
+    Full("Full caster", "1st–9th lvl slots from level 1"),
+    Pact("Pact magic", "Short-rest slots (Warlock)"),
+}
 
 data class ClassInfo(
     val name: String,
@@ -277,26 +284,32 @@ fun armorClass(armor: Armor, shield: Boolean, scores: Map<Ability, Int>, cls: Cl
     return body + if (shield) 2 else 0
 }
 
-/** Spell slots by spell level (index 0 is 1st) for a single-class character. */
-fun slotsFor(cls: ClassInfo?, level: Int): List<Int> {
+/** Spell slots by spell level (index 0 is 1st) for a single-class character with [caster] progression. */
+fun slotsFor(caster: Caster, level: Int): List<Int> {
     val l = level.coerceIn(1, 20)
-    return when (cls?.caster) {
+    return when (caster) {
         Caster.Full -> FULL_CASTER_SLOTS[l - 1]
         // no slots at 1st; from 2nd, the full caster's row at half the level, rounded up
         Caster.Half -> if (l == 1) emptyList() else FULL_CASTER_SLOTS[(l + 1) / 2 - 1]
+        // 1/3 casters (from 3rd): the full caster's row at a third of the level, rounded up
+        Caster.Third -> if (l < 3) emptyList() else FULL_CASTER_SLOTS[(l + 2) / 3 - 1]
         Caster.Pact -> {
             val count = when { l == 1 -> 1; l <= 10 -> 2; l <= 16 -> 3; else -> 4 }
             val slotLevel = minOf((l + 1) / 2, 5)
             List(slotLevel) { if (it == slotLevel - 1) count else 0 }
         }
-        else -> emptyList()
+        Caster.None -> emptyList()
     }
 }
 
+/** Spell slots by spell level (index 0 is 1st) for a single-class character. */
+fun slotsFor(cls: ClassInfo?, level: Int): List<Int> = slotsFor(cls?.caster ?: Caster.None, level)
+
 /** [slotsFor] as the sheet stores it: nine levels, keeping what's been spent where it still fits. */
 fun Character.withClassSlots(cls: ClassInfo?, level: Int): Character {
-    if (cls == null || cls.caster == Caster.None) return this
-    val table = slotsFor(cls, level)
+    val caster = casterOverride ?: cls?.caster ?: Caster.None
+    if (caster == Caster.None) return this
+    val table = slotsFor(caster, level)
     return copy(slots = List(9) { i ->
         val max = table.getOrElse(i) { 0 }
         Slots(max, minOf(slots.getOrNull(i)?.used ?: 0, max))
@@ -411,6 +424,16 @@ fun validScore(v: Int): Boolean = v in SCORE_RANGE
 
 fun validHp(v: Int): Boolean = v in HP_RANGE
 
+/** Mechanical hooks for a race or subrace not in the SRD. */
+data class CustomRace(
+    val asi: Map<Ability, Int> = emptyMap(),
+    val speed: Int? = null,
+    val hpPerLevel: Int = 0,
+    val skillCount: Int = 0,
+    val extraLanguages: Int = 0,
+    val training: List<String> = emptyList(),
+)
+
 /**
  * A character being built. Fields left null follow the suggestion for the class and race,
  * so changing class re-deals the scores until you set them yourself.
@@ -421,8 +444,14 @@ data class Draft(
     val race: String = "Human",
     /** Null takes the race's SRD subrace, the only one there is. */
     val subrace: String? = null,
+    /** Mechanical hooks when [race] or [subrace] isn't in the SRD. */
+    val customRace: CustomRace = CustomRace(),
     /** The SRD's Acolyte, or any other background typed in. */
     val background: String = "Acolyte",
+    /** Languages for a typed-in background (0 to 4); null keeps the default 2. */
+    val customBackgroundLanguages: Int? = null,
+    /** Tool proficiencies for a typed-in background. */
+    val customBackgroundTools: List<String> = emptyList(),
     val level: Int = 1,
     val base: Map<Ability, Int>? = null,
     /** How [base] was made, to show: "standard array", "point buy", "rolled". */
@@ -440,6 +469,8 @@ data class Draft(
     /** What each "of your choice" item became, by its generic name ("Holy Symbol" → Amulet). */
     val gearPicks: Map<String, GearItem> = emptyMap(),
     val fightingStyle: String? = null,
+    /** Starting feats (e.g. from a custom race or DM bonus), with their mechanical hooks. */
+    val startingFeats: List<Feat> = emptyList(),
     /** High Elf Cantrip: one wizard cantrip. */
     val raceCantrip: String? = null,
     val cantrips: Set<String> = emptySet(),
@@ -449,6 +480,10 @@ data class Draft(
     val languages: Set<String> = emptySet(),
     /** Null takes the SRD's subclass for the class, once the class has one. */
     val subclass: String? = null,
+    /** Optional spellcasting progression for a non-SRD subclass (e.g. 1/3 caster). */
+    val casterOverride: Caster? = null,
+    /** Optional casting ability for a non-SRD spellcasting subclass. */
+    val spellAbilityOverride: Ability? = null,
     /**
      * Final scores typed in, for a character made elsewhere: they replace base and racial
      * increases (already in, no cap at 20). Null works them out.
@@ -461,16 +496,27 @@ data class Draft(
     val raceInfo: RaceInfo? get() = raceInfo(race)
     val subraceInfo: SubraceInfo? get() = raceInfo?.let { r -> r.subrace(subrace) ?: r.subraces.firstOrNull().takeIf { subrace == null } }
     val subraceName: String get() = subraceInfo?.name ?: subrace.orEmpty()
+    /** True when the base race is SRD, and the user typed a non-SRD subrace. */
+    val hasCustomSubrace: Boolean get() = raceInfo != null && !subrace.isNullOrBlank() && subraceInfo == null
+    /** True when either the race or its subrace isn't in the SRD. */
+    val usesCustomRace: Boolean get() = raceInfo == null || hasCustomSubrace
     val backgroundInfo: BackgroundInfo? get() = backgroundInfo(background)
     val armorInfo: Armor get() = ARMOR.find { it.name == armor } ?: ARMOR.first()
+    val speed: Int get() = ((if (usesCustomRace) customRace.speed else null) ?: raceInfo?.speed ?: 30) + startingFeats.sumOf { it.speedBonus }
+    val initiative: Int get() = mod(Ability.DEX) + startingFeats.sumOf { it.initBonus }
+    val effectiveCaster: Caster get() = casterOverride ?: cls?.caster ?: Caster.None
 
     val baseScores: Map<Ability, Int> get() = base ?: suggestedScores(cls)
     val raceChoiceOrSuggested: Set<Ability> get() = raceChoice ?: suggestedRaceChoice(cls, raceInfo)
 
-    /** The race's and subrace's increases, and the +1s of your choice. */
+    /** The race's and subrace's increases, the +1s of your choice, and any starting feat increases. */
     val racialBonus: Map<Ability, Int>
         get() = Ability.entries.associateWith { a ->
-            (raceInfo?.asi?.get(a) ?: 0) + (subraceInfo?.asi?.get(a) ?: 0) + (if (a in raceChoiceOrSuggested) 1 else 0)
+            (raceInfo?.asi?.get(a) ?: 0) +
+                (subraceInfo?.asi?.get(a) ?: 0) +
+                (if (a in raceChoiceOrSuggested) 1 else 0) +
+                (if (usesCustomRace) customRace.asi[a] ?: 0 else 0) +
+                startingFeats.sumOf { it.asi[a] ?: 0 }
         }.filterValues { it > 0 }
 
     /** Typed in, or base plus racial increases no higher than 20. */
@@ -483,12 +529,16 @@ data class Draft(
     val pools: List<SkillPool>
         get() = buildList {
             cls?.let { add(SkillPool("class", it.name, it.skillCount, it.skillChoices)) }
-            raceInfo?.takeIf { it.skillChoices > 0 }?.let { add(SkillPool("race", it.name, it.skillChoices, Skill.entries)) }
+            val raceSkillCount = (raceInfo?.skillChoices ?: 0) + (if (usesCustomRace) customRace.skillCount else 0)
+            if (raceSkillCount > 0) add(SkillPool("race", race.ifBlank { "Race" }, raceSkillCount, Skill.entries))
             backgroundInfo?.takeIf { it.custom }?.let { add(SkillPool("background", "Background", 2, Skill.entries)) }
         }
 
-    /** Skills the race and background train outright. */
-    val fixedSkills: Set<Skill> get() = (raceInfo?.skills ?: emptySet()) + (backgroundInfo?.skills ?: emptySet())
+    /** Skills the race, background and starting feats train outright. */
+    val fixedSkills: Set<Skill>
+        get() = (raceInfo?.skills ?: emptySet()) +
+            (backgroundInfo?.skills ?: emptySet()) +
+            startingFeats.flatMap { it.skills + it.expertise }
 
     /** Every skill trained, fixed or picked. */
     val trained: Set<Skill>
@@ -497,14 +547,25 @@ data class Draft(
     /** Expertise slots open at this level, by the class's table. */
     val expertiseCount: Int get() = cls?.expertise?.filterKeys { it <= level }?.values?.sum() ?: 0
 
-    val hpPerLevelBonus: Int get() = subraceInfo?.hpPerLevel ?: 0
+    val hpPerLevelBonus: Int get() = (subraceInfo?.hpPerLevel ?: 0) + (if (usesCustomRace) customRace.hpPerLevel else 0) + startingFeats.sumOf { it.hpPerLevel }
 
     /** Common and the race's language, known outright. */
     val knownLanguages: List<String> get() = listOf("Common") + raceInfo?.languages.orEmpty()
 
+    /** Languages granted by the chosen background (custom backgrounds default to 2 and can be set 0..4). */
+    val backgroundLanguageCount: Int
+        get() = when {
+            backgroundInfo == null -> 0
+            backgroundInfo!!.custom -> (customBackgroundLanguages ?: backgroundInfo!!.languages).coerceIn(0, 4)
+            else -> backgroundInfo!!.languages
+        }
+
     /** Languages of your choice: the background's, the race's and the subrace's extra. */
     val languagesToPick: Int
-        get() = (backgroundInfo?.languages ?: 0) + (raceInfo?.extraLanguages ?: 0) + (subraceInfo?.extraLanguages ?: 0)
+        get() = backgroundLanguageCount +
+            (raceInfo?.extraLanguages ?: 0) +
+            (subraceInfo?.extraLanguages ?: 0) +
+            (if (usesCustomRace) customRace.extraLanguages else 0)
 
     /** Full hit die at 1st level; the fixed average for each level after. Never less than 1 a level. */
     val maxHp: Int
@@ -517,12 +578,13 @@ data class Draft(
             return first + rest
         }
 
-    val ac: Int get() = armorClass(armorInfo, shield, scores, cls)
+    val ac: Int get() = armorClass(armorInfo, shield, scores, cls) + startingFeats.sumOf { it.acBonus }
 
     /** What still needs choosing, in words; empty when the character can be made. */
     val missing: List<String>
         get() = buildList {
             if (name.isBlank()) add("a name")
+            if (race.isBlank()) add("a race")
             if (background.isBlank()) add("a background")
             pools.forEach { p ->
                 val n = (picks[p.key] ?: emptySet()).size
@@ -566,6 +628,7 @@ data class Draft(
 
     fun build(gear: Map<String, List<GearOption>> = emptyMap()): Character {
         val t = trained
+        val featExp = startingFeats.flatMap { it.expertise }.toSet()
         val items = bag(gear).mapIndexed { i, g -> Item(-1L - i, g.name, g.count, g.weight, "equipment".takeIf { g.inSrd }) }
         val gp = gold(gear)
         return Character(
@@ -575,14 +638,19 @@ data class Draft(
             race = race,
             subrace = subraceName,
             background = background.trim(),
+            feats = startingFeats,
+            training = startingFeats.flatMap { it.training }.distinct(),
             scores = scores,
-            saves = cls?.saves ?: emptySet(),
-            skills = t.associateWith { if (it in expertise) Training.Expertise else Training.Proficient },
+            saves = (cls?.saves ?: emptySet()) + startingFeats.flatMap { it.saves },
+            skills = t.associateWith { if (it in expertise || it in featExp) Training.Expertise else Training.Proficient },
             maxHp = maxHp,
             hp = maxHp,
             wearing = armorInfo.name.takeIf { armorInfo.weight != ArmorWeight.None },
             shield = shield,
-            speed = raceInfo?.speed ?: 30,
+            speed = speed,
+            bonusHpPerLevel = if (usesCustomRace) customRace.hpPerLevel else 0,
+            casterOverride = casterOverride,
+            spellAbilityOverride = spellAbilityOverride,
             languages = (knownLanguages + languages.sorted()).distinct(),
             items = items,
             coins = if (gp > 0) mapOf(Coin.GP to gp) else emptyMap(),
@@ -620,8 +688,8 @@ fun Character.levelPlan(): LevelPlan? {
         asi = cls == null && to in setOf(4, 8, 12, 16, 19) || cls != null && to in cls.asiLevels,
         expertise = cls?.expertise?.get(to) ?: 0,
         oldSlots = slots.map { it.max },
-        newSlots = if (cls == null || cls.caster == Caster.None) slots.map { it.max }
-        else List(9) { slotsFor(cls, to).getOrElse(it) { 0 } },
+        newSlots = if (effectiveCaster == Caster.None) slots.map { it.max }
+        else List(9) { slotsFor(effectiveCaster, to).getOrElse(it) { 0 } },
         oldProficiency = proficiency,
         newProficiency = copy(level = to).proficiency,
     )
@@ -638,7 +706,7 @@ fun Character.levelUp(hitRoll: Int, raise: Map<Ability, Int>, expertise: Set<Ski
     val newScores = scores + raise.mapValues { (a, n) -> (score(a) + n).coerceAtMost(maxOf(cap, score(a))) }
     val raised = copy(level = to, scores = newScores)
     val conGain = raised.mod(Ability.CON) - mod(Ability.CON)
-    val hpGain = maxOf(1, hitRoll + raised.mod(Ability.CON)) + hpPerLevel(race, subrace) + conGain * level
+    val hpGain = maxOf(1, hitRoll + raised.mod(Ability.CON)) + extraHpPerLevel + conGain * level
     return raised.copy(
         maxHp = maxHp + hpGain,
         hp = (hp + hpGain).coerceAtLeast(0),
@@ -680,7 +748,7 @@ class Building(val draft: Draft, val made: Creation) {
     val subclass: String? get() = if (subclassDue) draft.subclass ?: classData?.subclass else null
 
     val feats: List<Feat>
-        get() = listOfNotNull(draft.fightingStyle?.takeIf { needsFightingStyle }?.let { Feat(it, "Fighting Style") })
+        get() = listOfNotNull(draft.fightingStyle?.takeIf { needsFightingStyle }?.let { Feat(it, "Fighting Style") }) + draft.startingFeats
 
     /** The class the subrace's cantrip comes from (High Elf: Wizard). */
     val raceCantripFrom: String? get() = draft.subraceInfo?.cantripFrom
@@ -699,7 +767,11 @@ class Building(val draft: Draft, val made: Creation) {
     /** The class's training, the race's and the background's, and what's still "of your choice", in words. */
     val training: List<String>
         get() = (classData?.training.orEmpty() + draft.raceInfo?.training.orEmpty() + draft.subraceInfo?.training.orEmpty() +
-            backgroundData?.tools.orEmpty() + listOfNotNull(classData?.toolChoice, backgroundData?.toolChoice)).distinct()
+            (if (draft.usesCustomRace) draft.customRace.training else emptyList()) +
+            backgroundData?.tools.orEmpty() +
+            (if (draft.backgroundInfo?.custom == true) draft.customBackgroundTools else emptyList()) +
+            draft.startingFeats.flatMap { it.training } +
+            listOfNotNull(classData?.toolChoice, backgroundData?.toolChoice)).distinct()
 
     fun build(gear: Map<String, List<GearOption>>): Character {
         val d = draft

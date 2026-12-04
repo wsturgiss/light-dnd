@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,8 +56,8 @@ import java.util.Date
 /**
  * Dice. Tap dice and modifiers to build an expression (`2d6+3`), then Roll.
  *
- * Opened with a [RollRequest] — from the sheet, or a die tapped in a spell — it
- * rolls straight away; Roll again rerolls the same thing, with ADV/DIS if set.
+ * Opened with a [RollRequest] — from the sheet, or a die tapped in a spell — it stages the
+ * roll so you can tap ADV/DIS or add dice/modifiers (like Bless or Guidance) before throwing.
  * Tapping a die after a roll starts a fresh expression.
  */
 class RollScreen(
@@ -82,7 +81,6 @@ class RollScreen(
     private var landed by mutableStateOf(true)
     /** Set after a roll, so the next die tapped starts over rather than adding on. */
     private var fresh by mutableStateOf(false)
-    private var rolledOnOpen = false
 
     init {
         DiceClips.init(lightContext::readAsset)
@@ -127,12 +125,6 @@ class RollScreen(
 
     @Composable
     override fun Content() {
-        LaunchedEffect(Unit) {
-            if (request != null && !rolledOnOpen) {
-                rolledOnOpen = true
-                rollNow()
-            }
-        }
         Page(
             title = "Roll",
             onBack = { goBack(null) },
@@ -157,7 +149,29 @@ class RollScreen(
         val camera = Store.state.collectAsState().value.diceCamera
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             if (r == null) {
-                T("tap dice, then Roll", Style.Small, dim = true)
+                val staged = expr
+                if (staged != null) {
+                    label?.let { T(it, Style.Heading, maxLines = 1, align = TextAlign.Center) }
+                    T(staged.toString(), Style.MonoBig, modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()))
+                    if (imposed.isNotEmpty()) {
+                        val why = "disadvantage: ${imposed.joinToString(", ")}"
+                        T(
+                            if (edge == Edge.Advantage) "$why, cancelled by ADV" else why,
+                            Style.Small,
+                            maxLines = 2,
+                            align = TextAlign.Center,
+                            modifier = Modifier.padding(top = 0.4f.gridUnitsAsDp()),
+                        )
+                    }
+                    T(
+                        if (edgeAllowed) "tap ADV/DIS, dice, or Roll below" else "tap dice or Roll below",
+                        Style.Small,
+                        dim = true,
+                        modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
+                    )
+                } else {
+                    T("tap dice, then Roll", Style.Small, dim = true)
+                }
                 return@Column
             }
             val stage = lastRoll?.let(::stageDice)

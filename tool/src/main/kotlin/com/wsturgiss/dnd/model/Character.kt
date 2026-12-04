@@ -68,9 +68,64 @@ data class Item(
     val equipped: Boolean = false,
 )
 
-/** A feat taken, by its Look up name, and what it was taken for ("Fighting Style"). */
+/**
+ * A feat taken, by name, with an optional note (e.g. "Fighting Style" or a book page reference)
+ * and optional mechanical hooks so non-SRD feats work on the sheet without needing book prose.
+ */
 @Serializable
-data class Feat(val name: String, val note: String = "")
+data class Feat(
+    val name: String,
+    val note: String = "",
+    /** Ability score increases granted (e.g. a half-feat's +1). Applied on add, reversed on remove. */
+    val asi: Map<Ability, Int> = emptyMap(),
+    /** Saving throw proficiencies granted. Applied on add, reversed on remove. */
+    val saves: Set<Ability> = emptySet(),
+    /** Skill proficiencies granted. Applied on add, reversed on remove. */
+    val skills: Set<Skill> = emptySet(),
+    /** Skill expertise granted. Applied on add, downgraded to proficient on remove. */
+    val expertise: Set<Skill> = emptySet(),
+    /** Armor, weapon or tool training granted. Applied on add, reversed on remove. */
+    val training: List<String> = emptyList(),
+    /** Extra hit points per character level (e.g. +2). Applied retroactively and on each level up. */
+    val hpPerLevel: Int = 0,
+    /** Flat bonus to Initiative. */
+    val initBonus: Int = 0,
+    /** Flat bonus to Passive Perception. */
+    val passivePerceptionBonus: Int = 0,
+    /** Flat bonus to AC. */
+    val acBonus: Int = 0,
+    /** Flat bonus to walking speed in feet. Applied on add, reversed on remove. */
+    val speedBonus: Int = 0,
+    /** Limited-use resource granted by this feat (fixed or scaling). */
+    val use: Use? = null,
+) {
+    /** Compact one-line summary of the feat's note and mechanical hooks, for list rows. */
+    fun summary(): String = buildList {
+        if (note.isNotBlank()) add(note)
+        if (asi.any { it.value > 0 }) add(bonusLabel(asi))
+        if (saves.isNotEmpty()) add(saves.sortedBy { it.ordinal }.joinToString("/") { it.short } + " save")
+        if (skills.isNotEmpty()) add(skills.sortedBy { it.ordinal }.joinToString(", ") { it.label })
+        if (expertise.isNotEmpty()) add(expertise.sortedBy { it.ordinal }.joinToString(", ") { "${it.label} (E)" })
+        if (training.isNotEmpty()) add(training.joinToString(", "))
+        if (hpPerLevel != 0) add("${signed(hpPerLevel)} HP/lvl")
+        if (initBonus != 0) add("${signed(initBonus)} init")
+        if (passivePerceptionBonus != 0) add("${signed(passivePerceptionBonus)} passive")
+        if (acBonus != 0) add("${signed(acBonus)} AC")
+        if (speedBonus != 0) add("${signed(speedBonus)} ft")
+        use?.let { u ->
+            val count = if (u.scale == UseScale.Fixed) "${u.max}" else u.scale.short
+            add("$count/${u.recovery.short}")
+        }
+    }.joinToString(" · ")
+}
+
+/** A non-SRD spell recorded by name, level (0 = cantrip), and an optional reminder. */
+@Serializable
+data class CustomSpell(val name: String, val level: Int = 0, val note: String = "")
+
+/** A non-SRD passive feature, invocation, maneuver, or trait recorded with an optional reminder. */
+@Serializable
+data class CustomFeature(val name: String, val note: String = "")
 
 /** Spell slots for one level: how many there are and how many are spent. */
 @Serializable
@@ -106,12 +161,24 @@ data class Character(
     val shield: Boolean = false,
     /** AC from anything the sheet can't see: a magic ring, +1 armor, a spell. */
     val acBonus: Int = 0,
+    /** Initiative bonus beyond DEX and feats: a subclass feature, a magic item, a boon. */
+    val initBonus: Int = 0,
+    /** Extra HP per level beyond an SRD race and feats: a custom race or subclass feature. */
+    val bonusHpPerLevel: Int = 0,
+    /** Overrides the class's spellcasting progression (e.g. 1/3 caster for a spellcasting subclass). */
+    val casterOverride: Caster? = null,
+    /** Overrides the class's spellcasting ability (e.g. INT for a 1/3 caster). */
+    val spellAbilityOverride: Ability? = null,
     /** AC as a typed number, from saves before AC was worked out. Read once by [Store], then dropped. */
     @SerialName("ac") val legacyAc: Int? = null,
     val speed: Int = 30,
     val conditions: Set<String> = emptySet(),
     val slots: List<Slots> = List(9) { Slots() },
     val spells: List<String> = emptyList(),
+    /** Non-SRD spells added by hand, with their level and an optional reminder. */
+    val customSpells: List<CustomSpell> = emptyList(),
+    /** Non-SRD passive features, subclass traits, invocations, or maneuvers added by hand. */
+    val customFeatures: List<CustomFeature> = emptyList(),
     val items: List<Item> = emptyList(),
     val coins: Map<Coin, Int> = emptyMap(),
     val inspiration: Boolean = false,
@@ -130,10 +197,11 @@ data class Character(
     fun training(s: Skill): Training = skills[s] ?: Training.None
     fun skill(s: Skill): Int = mod(s.ability) + proficiency * training(s).multiplier
 
-    /** Worn armor, DEX, shield and Unarmored Defense, worked out; the Defense style's +1 in armor; plus [acBonus]. */
+    /** Worn armor, DEX, shield and Unarmored Defense, worked out; the Defense style's +1 in armor; feat AC; plus [acBonus]. */
     val ac: Int
         get() = armorClass(ARMOR.find { it.name == wearing } ?: ARMOR.first(), shield, scores, classInfo(className)) +
-            (if (wearing != null && feats.any { it.name == "Defense" }) 1 else 0) + acBonus
+            (if (wearing != null && feats.any { it.name == "Defense" }) 1 else 0) +
+            feats.sumOf { it.acBonus } + acBonus
 
     /** The bag item is armor or a shield, so it can be worn. */
     fun wearable(item: Item): Boolean = item.name == "Shield" || ARMOR.any { it.name == item.name && it.weight != ArmorWeight.None }
@@ -161,8 +229,11 @@ data class Character(
             items.filter { givesStealthDisadvantage(it) && (if (wearable(it)) isWorn(it) else it.qty > 0) }.forEach { add(it.name) }
         }.distinct()
 
-    val initiative: Int get() = mod(Ability.DEX)
-    val passivePerception: Int get() = 10 + skill(Skill.Perception)
+    val initiative: Int get() = mod(Ability.DEX) + initBonus + feats.sumOf { it.initBonus }
+    val passivePerception: Int get() = 10 + skill(Skill.Perception) + feats.sumOf { it.passivePerceptionBonus }
+    val effectiveCaster: Caster get() = casterOverride ?: classInfo(className)?.caster ?: Caster.None
+    val effectiveSpellAbility: Ability? get() = spellAbilityOverride ?: classInfo(className)?.spellAbility
+    val extraHpPerLevel: Int get() = hpPerLevel(race, subrace) + bonusHpPerLevel + feats.sumOf { it.hpPerLevel }
 
     val carried: Double get() = items.sumOf { it.weight * it.qty }
     val wealthInGp: Double get() = coins.entries.sumOf { (c, n) -> c.inCopper * n.toDouble() } / 100.0
@@ -178,11 +249,19 @@ data class Character(
     /** Temporary hit points don't stack: you keep whichever is higher. */
     fun withTemp(amount: Int): Character = copy(tempHp = maxOf(tempHp, amount))
 
-    /** The rules' limited uses for this class, level, subclass and feats, then the ones the player added. Hit Dice are apart, in [hitDice]. */
+    /** The rules' limited uses, feat-granted uses, and the ones the player added. Hit Dice are apart, in [hitDice]. */
     val uses: List<Use>
         get() {
-            val own = ruleUses(this)
-            return own + extraUses.filter { e -> own.none { it.name == e.name } }
+            val hasCustomLuckyUse = feats.any { it.name.trim().equals("Lucky", ignoreCase = true) && it.use != null }
+            val own = ruleUses(this).filterNot { hasCustomLuckyUse && it.name == "Luck Points" }
+            val fromFeats = feats.mapNotNull { it.use?.resolved(this) }
+            val extra = extraUses.map { it.resolved(this) }
+            val seen = mutableSetOf<String>()
+            return buildList {
+                (own + fromFeats + extra).forEach { u ->
+                    if (seen.add(u.name)) add(u)
+                }
+            }
         }
 
     val hitDice: Use get() = hitDiceUse(level)
@@ -208,7 +287,7 @@ data class Character(
      */
     fun shortRest(): Character = copy(
         spent = refill { it.recovery == Recovery.Short },
-        slots = if (classInfo(className)?.caster == Caster.Pact) slots.map { it.copy(used = 0) } else slots,
+        slots = if (effectiveCaster == Caster.Pact) slots.map { it.copy(used = 0) } else slots,
     )
 
     /**
@@ -255,6 +334,80 @@ data class Character(
 
     fun eldritchMaster(): Character =
         if (!canUseEldritchMaster) this else copy(slots = slots.map { it.copy(used = 0) }, spent = spent + (ELDRITCH_MASTER to 1))
+
+    /** Adds [feat] and applies its score, save, skill, speed and per-level HP hooks to the sheet. */
+    fun withFeatAdded(feat: Feat): Character =
+        applyFeatDelta(copy(feats = feats + feat), added = feat, removed = null)
+
+    /** Replaces the feat at [index] with [feat], reversing the old feat's applied hooks and applying the new ones. */
+    fun withFeatReplaced(index: Int, feat: Feat): Character {
+        val old = feats.getOrNull(index) ?: return this
+        val replaced = applyFeatDelta(
+            copy(feats = feats.mapIndexed { i, f -> if (i == index) feat else f }),
+            added = feat,
+            removed = old,
+        )
+        val dropUse = old.use?.name?.takeIf { n -> replaced.uses.none { it.name == n } }
+        return if (dropUse != null) replaced.copy(spent = replaced.spent - dropUse) else replaced
+    }
+
+    /** Removes the feat at [index], reversing its applied hooks and clearing spent state for its use if gone. */
+    fun withFeatRemoved(index: Int): Character {
+        val old = feats.getOrNull(index) ?: return this
+        val remaining = feats.filterIndexed { i, _ -> i != index }
+        val cleaned = applyFeatDelta(copy(feats = remaining), added = null, removed = old)
+        val dropUse = old.use?.name?.takeIf { n -> cleaned.uses.none { it.name == n } }
+        return if (dropUse != null) cleaned.copy(spent = cleaned.spent - dropUse) else cleaned
+    }
+
+    private fun applyFeatDelta(base: Character, added: Feat?, removed: Feat?): Character {
+        val oldConMod = mod(Ability.CON)
+        val newScores = Ability.entries.associateWith { a ->
+            val cur = score(a)
+            val delta = (added?.asi?.get(a) ?: 0) - (removed?.asi?.get(a) ?: 0)
+            when {
+                delta > 0 -> (cur + delta).coerceAtMost(maxOf(20, cur)).coerceIn(SCORE_RANGE)
+                delta < 0 -> (cur + delta).coerceIn(SCORE_RANGE)
+                else -> cur
+            }
+        }
+        val newConMod = Math.floorDiv((newScores[Ability.CON] ?: 10) - 10, 2)
+        val hpPerLevelDelta = (added?.hpPerLevel ?: 0) - (removed?.hpPerLevel ?: 0)
+        val hpDelta = (newConMod - oldConMod) * level + hpPerLevelDelta * level
+        val newMaxHp = (maxHp + hpDelta).coerceIn(HP_RANGE)
+        val newHp = if (hpDelta >= 0) (hp + hpDelta).coerceAtMost(newMaxHp) else hp.coerceAtMost(newMaxHp)
+
+        val keptSaves = (classInfo(className)?.saves ?: emptySet()) + base.feats.flatMap { it.saves }
+        val dropSaves = (removed?.saves ?: emptySet()) - keptSaves
+        val newSaves = (saves - dropSaves) + (added?.saves ?: emptySet())
+
+        val keptSkills = base.feats.flatMap { it.skills }.toSet()
+        val keptExpertise = base.feats.flatMap { it.expertise }.toSet()
+        val dropSkills = (removed?.skills ?: emptySet()) - keptSkills
+        val dropExpertise = (removed?.expertise ?: emptySet()) - keptExpertise
+        val newSkills = skills.toMutableMap()
+        dropExpertise.forEach { s -> if (newSkills[s] == Training.Expertise) newSkills[s] = Training.Proficient }
+        dropSkills.forEach { s -> if (newSkills[s] == Training.Proficient) newSkills.remove(s) }
+        (added?.skills ?: emptySet()).forEach { s -> if (newSkills.getOrDefault(s, Training.None) == Training.None) newSkills[s] = Training.Proficient }
+        (added?.expertise ?: emptySet()).forEach { s -> newSkills[s] = Training.Expertise }
+
+        val keptTraining = base.feats.flatMap { it.training }.toSet()
+        val dropTraining = (removed?.training ?: emptyList()).filter { it !in keptTraining }.toSet()
+        val newTraining = (training.filter { it !in dropTraining } + (added?.training ?: emptyList())).distinct()
+
+        val speedDelta = (added?.speedBonus ?: 0) - (removed?.speedBonus ?: 0)
+        val newSpeed = (speed + speedDelta).coerceIn(0, 200)
+
+        return base.copy(
+            scores = newScores,
+            maxHp = newMaxHp,
+            hp = newHp,
+            saves = newSaves,
+            skills = newSkills,
+            training = newTraining,
+            speed = newSpeed,
+        )
+    }
 }
 
 /**

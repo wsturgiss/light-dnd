@@ -18,6 +18,21 @@ enum class Recovery(val label: String, val short: String) {
     Never("never, used up", "never"),
 }
 
+/** How a custom limited use works out its maximum: a fixed number, or scaled by the sheet. */
+@Serializable
+enum class UseScale(val label: String, val short: String) {
+    Fixed("Fixed number", ""),
+    Proficiency("Proficiency bonus", "PB"),
+    DoubleProficiency("2× Proficiency bonus", "2×PB"),
+    Str("STR modifier", "STR"),
+    Dex("DEX modifier", "DEX"),
+    Con("CON modifier", "CON"),
+    IntMod("INT modifier", "INT"),
+    Wis("WIS modifier", "WIS"),
+    Cha("CHA modifier", "CHA"),
+    Level("Character level", "lvl"),
+}
+
 /**
  * Something with a number of uses between rests. The rules' own are worked out from class, level,
  * subclass and feats ([ruleUses]); the ones a player adds for an item or anything else live on
@@ -33,7 +48,26 @@ data class Use(
     val pool: Boolean = false,
     /** No limit at this level (Rage and Wild Shape at 20): shown, never spent. */
     val unlimited: Boolean = false,
+    /** Scales [max] with the character when not [UseScale.Fixed]. */
+    val scale: UseScale = UseScale.Fixed,
 )
+
+/** Resolves a scaled use against [c]'s current proficiency, ability modifiers and level. */
+fun Use.resolved(c: Character): Use {
+    val m = when (scale) {
+        UseScale.Fixed -> max
+        UseScale.Proficiency -> c.proficiency
+        UseScale.DoubleProficiency -> c.proficiency * 2
+        UseScale.Str -> maxOf(1, c.mod(Ability.STR))
+        UseScale.Dex -> maxOf(1, c.mod(Ability.DEX))
+        UseScale.Con -> maxOf(1, c.mod(Ability.CON))
+        UseScale.IntMod -> maxOf(1, c.mod(Ability.INT))
+        UseScale.Wis -> maxOf(1, c.mod(Ability.WIS))
+        UseScale.Cha -> maxOf(1, c.mod(Ability.CHA))
+        UseScale.Level -> c.level.coerceIn(1, 20)
+    }
+    return if (m == max) this else copy(max = m)
+}
 
 const val HIT_DICE = "Hit Dice"
 

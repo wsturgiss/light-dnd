@@ -65,20 +65,12 @@ object Srd {
         load(context, kind).find { it.name.equals(name, ignoreCase = true) }
 
     /**
-     * Names that start with the query come first, then names containing it, then
-     * entries that only mention it in their text.
+     * Ranked search across [kinds]: name prefix, name/token contains, common rules synonyms,
+     * body mentions, and typo-tolerant fuzzy name fallback.
      */
     fun search(context: SealedLightContext, kinds: List<Kind>, query: String): List<Pair<Kind, Entry>> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
+        if (query.isBlank()) return emptyList()
         val all = kinds.flatMap { k -> load(context, k).map { k to it } }
-        val starts = all.filter { it.second.name.startsWith(q, ignoreCase = true) }
-        val contains = all.filter { it.second.name.contains(q, ignoreCase = true) } - starts.toSet()
-        val inText = if (q.length >= 3) {
-            all.filter { it.second.body.contains(q, ignoreCase = true) } - (starts + contains).toSet()
-        } else {
-            emptyList()
-        }
-        return starts + contains + inText
+        return searchEntries(all, query)
     }
 }
