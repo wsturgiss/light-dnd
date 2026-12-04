@@ -13,11 +13,16 @@ class RulesTest {
     @Test
     fun suggestedFighterIsReadyButForNameAndSkills() {
         val d = Draft()
-        assertEquals(listOf("a name", "2 fighter skills", "1 human skill"), d.missing)
-        // standard array by the fighter's priority, then Soldier's +2 STR +1 CON
-        assertEquals(17, d.scores[Ability.STR])
+        assertEquals("Human", d.race)
+        assertEquals("Acolyte", d.background)
+        assertEquals(listOf("a name", "2 fighter skills"), d.missing)
+        // standard array by the fighter's priority, then the Human's +1 to every score
+        assertEquals(16, d.scores[Ability.STR])
         assertEquals(15, d.scores[Ability.CON])
+        assertEquals(9, d.scores[Ability.INT])
         assertEquals(10 + 2, d.maxHp)
+        // Acolyte: Insight and Religion
+        assertEquals(setOf(Skill.Insight, Skill.Religion), d.trained)
     }
 
     @Test
@@ -25,25 +30,34 @@ class RulesTest {
         val d = Draft(
             name = "Tor",
             className = "Barbarian",
-            species = "Dwarf",
-            background = "Soldier",
+            race = "Dwarf",
             picks = mapOf("class" to setOf(Skill.Perception, Skill.Survival)),
         )
         assertTrue(d.missing.isEmpty(), d.missing.toString())
         val c = d.build()
+        assertEquals("Dwarf", c.race)
+        // the SRD's one dwarf subrace comes with it: +2 CON, +1 WIS
+        assertEquals("Hill Dwarf", c.subrace)
+        assertEquals(16, c.score(Ability.CON))
+        assertEquals(12 + 1, c.score(Ability.WIS))
         assertEquals(setOf(Ability.STR, Ability.CON), c.saves)
-        assertEquals(setOf(Skill.Athletics, Skill.Intimidation, Skill.Perception, Skill.Survival), c.skills.keys)
-        // d12 + CON +2 + Dwarven Toughness
-        assertEquals(15, c.maxHp)
-        // Unarmored Defense: 10 + DEX +1 + CON +2
-        assertEquals(13, c.ac)
+        assertEquals(setOf(Skill.Insight, Skill.Religion, Skill.Perception, Skill.Survival), c.skills.keys)
+        // d12 + CON +3 + Dwarven Toughness
+        assertEquals(16, c.maxHp)
+        // Unarmored Defense: 10 + DEX +1 + CON +3
+        assertEquals(14, c.ac)
+        assertEquals(25, c.speed)
+        assertEquals(listOf("Common", "Dwarvish"), c.languages)
         assertTrue(c.slots.all { it.max == 0 })
     }
 
     @Test
     fun higherStartingLevelTakesTheAverage() {
-        val d = Draft(className = "Wizard", level = 3, base = Ability.entries.associateWith { 10 }, bonus = emptyMap())
+        // Human: every score 11, so CON +0
+        val d = Draft(className = "Wizard", level = 3, base = Ability.entries.associateWith { 10 })
         assertEquals(6 + 2 * 4, d.maxHp)
+        // Dwarven Toughness at every level
+        assertEquals(6 + 2 * 4 + 3, d.copy(race = "Dwarf", base = d.baseScores - Ability.CON + (Ability.CON to 8)).maxHp)
         assertEquals(listOf(4, 2), slotsFor(d.cls, 3))
     }
 
@@ -53,15 +67,19 @@ class RulesTest {
         val monk = classInfo("Monk")
         assertEquals(10 + 4 + 3, armorClass(ARMOR.first(), false, scores, monk))
         assertEquals(10 + 4 + 2, armorClass(ARMOR.first(), true, scores, monk))
-        assertEquals(15 + 2, armorClass(ARMOR.first { it.name == "Half-Plate Armor" }, false, scores, null))
+        assertEquals(15 + 2, armorClass(ARMOR.first { it.name == "Half Plate Armor" }, false, scores, null))
         assertEquals(18 + 2, armorClass(ARMOR.first { it.name == "Plate Armor" }, true, scores, null))
     }
 
     @Test
     fun slotTables() {
         val paladin = classInfo("Paladin")
-        assertEquals(listOf(2), slotsFor(paladin, 1))
+        // 2014 half casters have no slots at 1st
+        assertEquals(emptyList(), slotsFor(paladin, 1))
+        assertEquals(listOf(2), slotsFor(paladin, 2))
+        assertEquals(listOf(3), slotsFor(paladin, 3))
         assertEquals(listOf(4, 2), slotsFor(paladin, 5))
+        assertEquals(emptyList(), slotsFor(classInfo("Ranger"), 1))
         assertEquals(listOf(4, 3, 3, 3, 2), slotsFor(paladin, 20))
         val warlock = classInfo("Warlock")
         assertEquals(listOf(1), slotsFor(warlock, 1))
@@ -87,10 +105,76 @@ class RulesTest {
     }
 
     @Test
-    fun backgroundBonusOptions() {
-        val opts = backgroundBonuses(listOf(Ability.STR, Ability.DEX, Ability.CON))
-        assertEquals(7, opts.size)
-        assertTrue(opts.all { it.values.sum() == 3 })
+    fun racialIncreases() {
+        fun bonus(race: String, cls: String = "Fighter") = Draft(race = race, className = cls).racialBonus
+        assertEquals(Ability.entries.associateWith { 1 }, bonus("Human"))
+        assertEquals(mapOf(Ability.CON to 2, Ability.WIS to 1), bonus("Dwarf"))
+        assertEquals(mapOf(Ability.DEX to 2, Ability.INT to 1), bonus("Elf"))
+        assertEquals(mapOf(Ability.DEX to 2, Ability.CHA to 1), bonus("Halfling"))
+        assertEquals(mapOf(Ability.INT to 2, Ability.CON to 1), bonus("Gnome"))
+        assertEquals(mapOf(Ability.STR to 2, Ability.CHA to 1), bonus("Dragonborn"))
+        assertEquals(mapOf(Ability.STR to 2, Ability.CON to 1), bonus("Half-Orc"))
+        assertEquals(mapOf(Ability.INT to 1, Ability.CHA to 2), bonus("Tiefling"))
+        // Half-Elf: +2 CHA, and +1 to two others, the class's best by default
+        assertEquals(mapOf(Ability.INT to 1, Ability.CON to 1, Ability.CHA to 2), bonus("Half-Elf", "Wizard"))
+        val chosen = Draft(race = "Half-Elf", raceChoice = setOf(Ability.DEX, Ability.WIS))
+        assertEquals(mapOf(Ability.DEX to 1, Ability.WIS to 1, Ability.CHA to 2), chosen.racialBonus)
+        assertEquals("+2 CHA +1 DEX +1 WIS", bonusLabel(chosen.racialBonus))
+        assertEquals("+1 to every score", bonusLabel(bonus("Human")))
+        assertEquals("+2 CHA, +1 to 2 others", raceBonusLine(raceInfo("Half-Elf")!!))
+        assertEquals("+2 CON +1 WIS", raceBonusLine(raceInfo("Dwarf")!!))
+        // never above 20 from the race
+        assertEquals(20, Draft(race = "Half-Orc", base = Ability.entries.associateWith { 19 }).scores[Ability.STR])
+    }
+
+    @Test
+    fun racesTrainTheirSkillsAndLanguages() {
+        assertEquals(setOf(Skill.Perception, Skill.Insight, Skill.Religion), Draft(race = "Elf").trained)
+        assertEquals(setOf(Skill.Intimidation, Skill.Insight, Skill.Religion), Draft(race = "Half-Orc").trained)
+        val halfElf = Draft(race = "Half-Elf")
+        assertTrue("2 half-elf skills" in halfElf.missing, halfElf.missing.toString())
+        // Acolyte's two, and the Half-Elf's one extra
+        assertEquals(listOf("Common", "Elvish"), halfElf.knownLanguages)
+        assertEquals(3, halfElf.languagesToPick)
+        assertEquals(2, Draft(race = "Dwarf").languagesToPick)
+        // Human's extra, High Elf's extra
+        assertEquals(3, Draft(race = "Human").languagesToPick)
+        assertEquals(3, Draft(race = "Elf").languagesToPick)
+        assertEquals(listOf("Common", "Infernal"), Draft(race = "Tiefling").knownLanguages)
+    }
+
+    @Test
+    fun aTypedBackgroundPicksItsOwn() {
+        val d = Draft(background = "Soldier")
+        assertTrue(d.backgroundInfo!!.custom)
+        assertTrue("2 background skills" in d.missing, d.missing.toString())
+        assertEquals(emptySet(), d.trained)
+        assertEquals(2 + 1, d.languagesToPick)
+        assertTrue("a background" in Draft(background = " ").missing)
+    }
+
+    @Test
+    fun expertiseByThe2014Tables() {
+        fun count(cls: String, level: Int) = Draft(className = cls, level = level).expertiseCount
+        assertEquals(0, count("Bard", 2))
+        assertEquals(2, count("Bard", 3))
+        assertEquals(4, count("Bard", 10))
+        assertEquals(2, count("Rogue", 1))
+        assertEquals(4, count("Rogue", 6))
+        assertEquals(0, count("Ranger", 20))
+    }
+
+    @Test
+    fun theRaceTableMatchesTheSrd() {
+        assertEquals(made.species.keys, RACES.map { it.name }.toSet())
+        RACES.forEach { r ->
+            val srd = made.species.getValue(r.name)
+            assertEquals(srd.asi, r.asi.mapKeys { it.key.short }, r.name)
+            assertEquals(srd.speed, r.speed, r.name)
+            assertEquals(srd.asiChoose, r.asiChoose, r.name)
+            assertEquals(srd.options, r.subraces.map { it.name }, r.name)
+            r.subraces.forEach { sub -> assertEquals(srd.subAsi.getValue(sub.name), sub.asi.mapKeys { it.key.short }, sub.name) }
+        }
     }
 
     private val rogue = Character(
@@ -112,6 +196,9 @@ class RulesTest {
         assertEquals(3, six.newProficiency)
         assertTrue(rogue.copy(level = 9).levelPlan()!!.asi)
         assertFalse(classInfo("Wizard")!!.let { rogue.copy(className = it.name, level = 9).levelPlan()!!.asi })
+        // 19 is an ASI for every class in 2014
+        CLASS_INFO.forEach { c -> assertTrue(rogue.copy(className = c.name, level = 18).levelPlan()!!.asi, c.name) }
+        assertTrue(rogue.copy(className = "Fighter", level = 13).levelPlan()!!.asi)
         assertNull(rogue.copy(level = 20).levelPlan())
     }
 
@@ -140,8 +227,8 @@ class RulesTest {
         assertEquals(Slots(2, 0), up.slots[1])
         // never less than one a level
         assertEquals(cleric.maxHp + 6, up.maxHp)
-        // an Epic Boon may go past 20
-        assertEquals(21, cleric.copy(level = 18).levelUp(1, mapOf(Ability.STR to 1), emptySet(), cap = 30).score(Ability.STR))
+        // no Epic Boon in 2014: level 19's increase still stops at 20
+        assertEquals(20, cleric.copy(level = 18).levelUp(1, mapOf(Ability.STR to 1), emptySet()).score(Ability.STR))
     }
 
     private val gear: Map<String, List<GearOption>> = Json.decodeFromString(
@@ -150,7 +237,7 @@ class RulesTest {
           {"i": [["Chain Mail", 1, 55.0, true], ["Greatsword", 1, 6.0, true]], "gp": 4},
           {"i": [["Studded Leather Armor", 1, 13.0, true], ["Arrows", 20, 0.05, true], ["Quiver", 1, 1.0, true]], "gp": 11},
           {"i": [], "gp": 155}],
-        "Soldier": [
+        "Acolyte": [
           {"i": [["Arrows", 20, 0.05, true], ["Gaming Set", 1, 0.0, false, [["Dice", 0], ["Playing Cards", 0]]], ["Quiver", 1, 1.0, true]], "gp": 14},
           {"i": [], "gp": 50}]
         }""",
@@ -167,7 +254,7 @@ class RulesTest {
         assertEquals(mapOf(Coin.GP to 18), c.coins)
         assertEquals("Chain Mail, Greatsword, 4 GP", gear.getValue("Fighter")[0].label)
         assertEquals(listOf("Chain Mail, etc.", "Studded Leather Armor, etc.", "155 GP"), gearNames(gear.getValue("Fighter")))
-        assertEquals(listOf("20 Arrows, etc.", "50 GP"), gearNames(gear.getValue("Soldier")))
+        assertEquals(listOf("20 Arrows, etc.", "50 GP"), gearNames(gear.getValue("Acolyte")))
         assertEquals("2 Daggers, 10 Parchment, 2 Pouches", GearOption(
             listOf(GearItem("Dagger", 2, 1.0, true), GearItem("Parchment", 10, 0.0, true), GearItem("Pouch", 2, 1.0, true)), 0,
         ).label)
@@ -191,8 +278,12 @@ class RulesTest {
     fun theShippedGearFileReads() {
         val shipped: Map<String, List<GearOption>> =
             Json.decodeFromString(java.io.File("src/main/assets/srd/starting-gear.json").readText())
-        assertEquals((CLASS_INFO.map { it.name } + BACKGROUNDS.filterNot { it.custom }.map { it.name }).toSet(), shipped.keys)
-        assertEquals(listOf("Musical Instrument"), Draft(className = "Bard", background = "Sage").gearChoices(shipped).map { it.name })
+        // SRD 5.1: every class, and its one background
+        assertEquals((CLASS_INFO.map { it.name } + "Acolyte").toSet(), shipped.keys)
+        assertEquals(listOf("Holy Symbol"), Draft(className = "Bard", background = "Acolyte").gearChoices(shipped).map { it.name })
+        assertEquals(listOf("Musical Instrument", "Holy Symbol"), Draft(className = "Bard", background = "Acolyte", classGear = 1).gearChoices(shipped).map { it.name })
+        // a Paladin Acolyte has two holy symbols to choose, one choice
+        assertEquals(listOf("Martial Weapon", "Holy Symbol"), Draft(className = "Paladin").gearChoices(shipped).map { it.name })
         // every class's kit is armor it can wear: the Sorcerer's spear fix
         assertEquals("No armor", Draft(className = "Sorcerer").dressed(shipped).armor)
     }
@@ -261,40 +352,83 @@ class RulesTest {
     }
 
     @Test
-    fun aHumanSoldierFighterIsBuiltWhole() {
+    fun aHumanAcolyteFighterIsBuiltWhole() {
         val base = Draft(
-            name = "Hagar", className = "Fighter", species = "Human", background = "Soldier",
-            picks = mapOf("class" to setOf(Skill.Acrobatics, Skill.Perception), "species" to setOf(Skill.Performance)),
+            name = "Hagar", className = "Fighter", race = "Human",
+            picks = mapOf("class" to setOf(Skill.Acrobatics, Skill.Perception)),
         )
         val missing = Building(base, made).missing
-        assertTrue("an origin feat" in missing, missing.toString())
-        assertTrue("a fighting style" in missing, missing.toString())
-        assertTrue("2 languages" in missing, missing.toString())
+        assertEquals(listOf("a fighting style", "3 languages"), missing)
 
-        val done = Building(base.copy(versatileFeat = "Skilled", fightingStyle = "Defense", languages = setOf("Dwarvish", "Elvish"),
-            picks = base.picks + ("skilled" to setOf(Skill.History, Skill.Insight, Skill.Survival))), made)
+        val done = Building(base.copy(fightingStyle = "Defense", languages = setOf("Dwarvish", "Elvish", "Orc")), made)
         assertEquals(emptyList(), done.missing)
         val c = done.build(emptyMap())
-        assertEquals(listOf("Savage Attacker", "Skilled", "Defense"), c.feats.map { it.name })
-        assertEquals(listOf("Common", "Dwarvish", "Elvish"), c.languages)
+        // no origin feat, no Versatile: just the fighting style
+        assertEquals(listOf("Defense"), c.feats.map { it.name })
+        assertEquals(listOf("Common", "Dwarvish", "Elvish", "Orc"), c.languages)
         assertTrue("Martial Weapons" in c.training)
-        assertEquals(8, c.skills.size)
+        assertEquals(setOf(Skill.Acrobatics, Skill.Perception, Skill.Insight, Skill.Religion), c.skills.keys)
+        assertEquals("Human", c.race)
+        assertEquals("", c.subrace)
+        assertEquals("", c.subclass)
         // Defense: +1 only in armor
         assertEquals(c.ac, c.copy(feats = emptyList()).ac)
         assertEquals(c.copy(wearing = "Chain Mail").ac, c.copy(wearing = "Chain Mail", feats = emptyList()).ac + 1)
+        // the Paladin's styles are its own, and come at 2nd
+        assertFalse(Building(Draft(className = "Paladin"), made).needsFightingStyle)
+        val paladin = Building(Draft(className = "Paladin", level = 2), made)
+        assertTrue(paladin.needsFightingStyle)
+        assertFalse("Archery" in paladin.fightingStyles)
     }
 
     @Test
-    fun casterCountsAndMagicInitiate() {
-        val wizard = Building(Draft(className = "Wizard", background = "Sage"), made)
+    fun casterCounts() {
+        // Human Wizard: INT 16; three cantrips and a spellbook of six
+        val wizard = Building(Draft(className = "Wizard"), made)
         assertEquals(3, wizard.cantripCount)
-        assertEquals(4, wizard.preparedCount)
-        assertEquals(mapOf(INITIATE_FROM_BACKGROUND to "Wizard"), wizard.initiates)
-        assertTrue("3 Magic Initiate spells" in wizard.missing, wizard.missing.toString())
-        val fighter3 = Building(Draft(className = "Fighter", level = 3), made)
-        assertEquals("Champion", fighter3.subclass)
+        assertTrue(wizard.spellbook)
+        assertEquals(6, wizard.preparedCount)
+        assertEquals(6 + 2 * 4, Building(Draft(className = "Wizard", level = 5), made).preparedCount)
+        // Cleric: WIS +3 and level 1
+        assertEquals(4, Building(Draft(className = "Cleric"), made).preparedCount)
+        assertEquals(3 + 5, Building(Draft(className = "Cleric", level = 5), made).preparedCount)
+        // Paladin: nothing at 1st; then CHA +2 and half the level, at least one
+        assertEquals(0, Building(Draft(className = "Paladin"), made).preparedCount)
+        assertEquals(2 + 1, Building(Draft(className = "Paladin", level = 2), made).preparedCount)
+        assertEquals(1, spellsReady(classInfo("Paladin"), 2, -3, 0))
+        // known casters go by the table
+        assertEquals(4, Building(Draft(className = "Bard"), made).preparedCount)
+        assertEquals(0, Building(Draft(className = "Ranger"), made).preparedCount)
+        assertEquals(2, Building(Draft(className = "Ranger", level = 2), made).preparedCount)
+        assertTrue("4 spells" in Building(Draft(className = "Bard"), made).missing)
+    }
+
+    @Test
+    fun subclassesComeAtTheirOwnLevel() {
+        assertEquals("Life Domain", Building(Draft(className = "Cleric"), made).subclass)
+        assertEquals("Draconic Bloodline", Building(Draft(className = "Sorcerer"), made).subclass)
+        assertEquals("The Fiend", Building(Draft(className = "Warlock"), made).subclass)
+        assertNull(Building(Draft(className = "Wizard"), made).subclass)
+        assertEquals("School of Evocation", Building(Draft(className = "Wizard", level = 2), made).subclass)
+        assertEquals("Circle of the Land", Building(Draft(className = "Druid", level = 2), made).subclass)
         assertNull(Building(Draft(className = "Fighter", level = 2), made).subclass)
-        assertTrue(Building(Draft(species = "Elf"), made).missing.contains("elven lineage"))
+        assertEquals("Champion", Building(Draft(className = "Fighter", level = 3), made).subclass)
+        assertEquals("Mine", Building(Draft(className = "Cleric", subclass = "Mine"), made).subclass)
+    }
+
+    @Test
+    fun raceSpells() {
+        val elf = Building(Draft(name = "Ael", className = "Fighter", race = "Elf"), made)
+        assertTrue("a High Elf cantrip" in elf.missing, elf.missing.toString())
+        assertEquals("Wizard", elf.raceCantripFrom)
+        val built = Building(elf.draft.copy(raceCantrip = "Light"), made).build(emptyMap())
+        assertEquals(listOf("Light"), built.spells)
+        assertEquals("High Elf", built.subrace)
+        assertTrue("Longsword" in built.training)
+        // Tiefling: Thaumaturgy, no choice
+        val tiefling = Building(Draft(race = "Tiefling"), made)
+        assertTrue(tiefling.missing.none { "cantrip" in it })
+        assertEquals(listOf("Thaumaturgy"), tiefling.build(emptyMap()).spells)
     }
 
     @Test
@@ -389,8 +523,8 @@ class RulesTest {
     @Test
     fun typedInScoresAndHpReplaceTheRules() {
         val typed = mapOf(Ability.STR to 8, Ability.DEX to 18, Ability.CON to 14, Ability.INT to 22, Ability.WIS to 1, Ability.CHA to 30)
-        val d = Draft(className = "Wizard", background = "Sage", manualScores = typed, manualHp = 27)
-        // no background bonus, no cap at 20
+        val d = Draft(className = "Wizard", race = "Half-Orc", manualScores = typed, manualHp = 27)
+        // no racial increase, no cap at 20
         assertEquals(typed, d.scores)
         assertEquals(-1, d.mod(Ability.STR))
         assertEquals(4, d.mod(Ability.DEX))
@@ -398,7 +532,7 @@ class RulesTest {
         assertEquals(-5, d.mod(Ability.WIS))
         assertEquals(10, d.mod(Ability.CHA))
         assertEquals(27, d.maxHp)
-        val c = d.copy(name = "Vex", picks = mapOf("class" to setOf(Skill.History, Skill.Medicine)), versatileFeat = "Alert").build()
+        val c = d.copy(name = "Vex", picks = mapOf("class" to setOf(Skill.History, Skill.Medicine))).build()
         assertEquals(typed, c.scores)
         assertEquals(27, c.maxHp)
         assertEquals(27, c.hp)

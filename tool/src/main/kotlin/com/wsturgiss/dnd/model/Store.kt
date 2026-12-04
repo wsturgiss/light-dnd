@@ -134,7 +134,7 @@ object Store {
             s.characters.isEmpty() -> s.copy(characters = listOf(SAMPLE), active = 0)
             else -> s.copy(active = s.active.coerceIn(s.characters.indices), single = null)
         }
-        return list.copy(characters = list.characters.map { it.fromTypedAc() })
+        return list.copy(characters = list.characters.map { it.fromTypedAc().to2014() })
     }
 
     fun edit(change: (Character) -> Character) {
@@ -234,11 +234,12 @@ object Store {
         name = "Wren Ashdown",
         className = "Rogue",
         level = 3,
-        species = "Halfling",
-        background = "Criminal",
+        race = "Halfling",
+        subrace = "Lightfoot Halfling",
+        background = "Acolyte",
         scores = mapOf(
             Ability.STR to 10, Ability.DEX to 17, Ability.CON to 14,
-            Ability.INT to 12, Ability.WIS to 13, Ability.CHA to 8,
+            Ability.INT to 12, Ability.WIS to 13, Ability.CHA to 9,
         ),
         saves = setOf(Ability.DEX, Ability.INT),
         skills = mapOf(
@@ -246,9 +247,10 @@ object Store {
             Skill.SleightOfHand to Training.Expertise,
             Skill.Perception to Training.Proficient,
             Skill.Acrobatics to Training.Proficient,
-            Skill.Investigation to Training.Proficient,
-            Skill.Deception to Training.Proficient,
+            Skill.Insight to Training.Proficient,
+            Skill.Religion to Training.Proficient,
         ),
+        languages = listOf("Common", "Halfling", "Dwarvish", "Elvish"),
         maxHp = 24,
         hp = 24,
         wearing = "Leather Armor",

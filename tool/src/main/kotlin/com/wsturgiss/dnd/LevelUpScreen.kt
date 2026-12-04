@@ -12,6 +12,7 @@ import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.wsturgiss.dnd.model.Ability
+import com.wsturgiss.dnd.model.Caster
 import com.wsturgiss.dnd.model.DiceExpr
 import com.wsturgiss.dnd.model.Skill
 import com.wsturgiss.dnd.model.Store
@@ -25,7 +26,8 @@ import com.wsturgiss.dnd.model.plainName
 import com.wsturgiss.dnd.model.levelPlan
 import com.wsturgiss.dnd.model.levelUp
 import com.wsturgiss.dnd.model.signed
-import com.wsturgiss.dnd.model.speciesInfo
+import com.wsturgiss.dnd.model.slotsFor
+import com.wsturgiss.dnd.model.withClassSlots
 import com.wsturgiss.dnd.ui.ScrollPage
 import com.wsturgiss.dnd.ui.Section
 import com.wsturgiss.dnd.ui.Style
@@ -45,7 +47,10 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
     private var expertise by mutableStateOf(setOf<Skill>())
     /** Null takes the SRD's subclass; set only when you type another. */
     private var subclass by mutableStateOf<String?>(null)
+    private var subclassCaster by mutableStateOf<Caster?>(null)
+    private var subclassSpellAbility by mutableStateOf<Ability?>(null)
     private var fightingStyle by mutableStateOf<String?>(null)
+    private var takenFeat by mutableStateOf<Feat?>(null)
     private var newSpells by mutableStateOf(setOf<String>())
     private var newCantrips by mutableStateOf(setOf<String>())
 
@@ -65,26 +70,30 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
         val die = plan.cls?.hitDie ?: hitDie(c.className)
         val average = die / 2 + 1
         val hit = if (useRoll) rolledHit ?: average else average
-        val boonCap = if (plan.epicBoon) 30 else 20
-        val budget = when {
-            plan.asi -> 2
-            plan.epicBoon -> 1
-            else -> 0
-        }
+        val budget = if (plan.asi) 2 else 0
         val made = Srd.creation(lightContext)
         val data = made.classes[c.className]
         val was = data?.levels?.getOrNull(plan.from - 1)
         val now = data?.levels?.getOrNull(plan.to - 1)
-        val subclassName = if (plan.to == 3 && c.subclass.isEmpty()) subclass ?: data?.subclass.orEmpty() else c.subclass
+        val subclassName = if (plan.to == data?.subclassLevel && c.subclass.isEmpty()) subclass ?: data.subclass.orEmpty() else c.subclass
         val styleDue = now?.fightingStyle() == true && c.feats.none { it.note == "Fighting Style" }
         val moreCantrips = ((now?.cantrips ?: 0) - (was?.cantrips ?: 0)).coerceAtLeast(0)
         val moreSpells = ((now?.prepared ?: 0) - (was?.prepared ?: 0)).coerceAtLeast(0)
-        fun finish(ch: Character) = ch.copy(
-            subclass = subclassName,
-            feats = ch.feats + listOfNotNull(fightingStyle?.takeIf { styleDue }?.let { Feat(it, "Fighting Style") }),
-            spells = (ch.spells + newCantrips + newSpells).distinct(),
-        )
-        val after = c.levelUp(hit, raise, expertise, boonCap)
+        val effectiveCaster = subclassCaster ?: c.effectiveCaster
+        val previewSlots = if (effectiveCaster == Caster.None) plan.oldSlots
+        else List(9) { slotsFor(effectiveCaster, plan.to).getOrElse(it) { 0 } }
+        fun finish(ch: Character): Character {
+            val base = ch.copy(
+                subclass = subclassName,
+                casterOverride = subclassCaster ?: ch.casterOverride,
+                spellAbilityOverride = subclassSpellAbility ?: ch.spellAbilityOverride,
+                feats = ch.feats + listOfNotNull(fightingStyle?.takeIf { styleDue }?.let { Feat(it, "Fighting Style") }),
+                spells = (ch.spells + newCantrips + newSpells).distinct(),
+            ).withClassSlots(plan.cls, plan.to)
+            val feat = takenFeat?.takeIf { budget > 0 }
+            return if (feat != null) base.withFeatAdded(feat) else base
+        }
+        val after = finish(c.levelUp(hit, if (takenFeat != null) emptyMap() else raise, expertise))
         val hpGain = after.maxHp - c.maxHp
 
         ScrollPage(
@@ -92,7 +101,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
             title = "Level up",
             onBack = { goBack(null) },
             action = LightBarButton.LightIcon(LightIcons.ACCEPT, contentDescription = "Level up", onClick = {
-                Store.edit { finish(it.levelUp(hit, raise, expertise, boonCap)) }
+                Store.edit { finish(it.levelUp(hit, if (takenFeat != null) emptyMap() else raise, expertise)) }
                 goBack(null)
             }),
         ) {
@@ -114,27 +123,69 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                         }
                     }
                 }
-                if (plan.to == 3 && c.subclass.isEmpty()) {
+                if (plan.to == data.subclassLevel && c.subclass.isEmpty()) {
+                    val srd = data.subclass.orEmpty()
                     TapRow(onClick = {
-                        val srd = data.subclass.orEmpty()
                         navigateTo(
                             screenFactory = {
                                 PickScreen(
                                     it, "Subclass", listOf(Option(srd, "in the SRD"), Option("Something else", "type its name")),
                                     if (subclassName == srd) 0 else 1, "The SRD has one subclass per class; others are in the book.",
-                                    Kind.Features, readName = { i -> if (i == 0) srd else subclassName },
+                                    Kind.Features, readName = { i -> if (i == 0) srd else "" },
                                 )
                             },
-                            resultCallback = { i -> if (i == 0) subclass = null else askText("Subclass", "") { n -> subclass = n } },
+                            resultCallback = { i ->
+                                if (i == 0) {
+                                    subclass = null
+                                    subclassCaster = null
+                                    subclassSpellAbility = null
+                                } else {
+                                    askText("Subclass", "") { n -> subclass = n }
+                                }
+                            },
                         )
                     }) {
                         T("Subclass", Style.Body, Modifier.weight(1f))
                         T(subclassName.ifEmpty { "choose" }, Style.Body)
                     }
+                    if (subclassName != srd && plan.cls?.caster == Caster.None) {
+                        TapRow(onClick = {
+                            navigateTo(
+                                screenFactory = {
+                                    PickScreen(
+                                        it, "Spellcasting", Caster.entries.map { ca -> Option(ca.label, ca.detail) },
+                                        effectiveCaster.ordinal, "If this subclass grants spell slots, pick its progression.",
+                                    )
+                                },
+                                resultCallback = { i ->
+                                    val picked = Caster.entries[i]
+                                    subclassCaster = picked.takeIf { it != Caster.None }
+                                    subclassSpellAbility = if (picked == Caster.None) null else (subclassSpellAbility ?: Ability.INT)
+                                },
+                            )
+                        }) {
+                            T("Spellcasting", Style.Body, Modifier.weight(1f))
+                            T(effectiveCaster.label, Style.Body)
+                        }
+                        if (effectiveCaster != Caster.None) {
+                            val ability = subclassSpellAbility ?: c.effectiveSpellAbility ?: Ability.INT
+                            TapRow(onClick = {
+                                navigateTo(
+                                    screenFactory = {
+                                        PickScreen(it, "Casting ability", Ability.entries.map { a -> Option(a.long, a.short) }, ability.ordinal)
+                                    },
+                                    resultCallback = { i -> subclassSpellAbility = Ability.entries[i] },
+                                )
+                            }) {
+                                T("Casting ability", Style.Body, Modifier.weight(1f))
+                                T(ability.long, Style.Body)
+                            }
+                        }
+                    }
                 }
                 if (styleDue) {
                     TapRow(onClick = {
-                        val styles = made.fightingStyles
+                        val styles = data.styles
                         navigateTo(
                             screenFactory = { PickScreen(it, "Fighting style", styles.map { n -> Option(n) }, styles.indexOf(fightingStyle).takeIf { i -> i >= 0 }, null, Kind.Feats) },
                             resultCallback = { i -> fightingStyle = styles[i] },
@@ -148,7 +199,7 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                     SpellRow("Cantrips: learn $moreCantrips", moreCantrips, 0..0, newCantrips, c) { newCantrips = it }
                 }
                 if (moreSpells > 0) {
-                    val top = com.wsturgiss.dnd.model.slotsFor(plan.cls, plan.to).size
+                    val top = slotsFor(effectiveCaster, plan.to).size
                     SpellRow("Spells: prepare $moreSpells more", moreSpells, 1..top, newSpells, c) { newSpells = it }
                 }
             }
@@ -173,37 +224,61 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                 T(rolledHit?.toString() ?: "?", Style.Mono, dim = rolledHit == null)
             }
             val con = after.mod(Ability.CON)
-            val dwarf = speciesInfo(c.species)?.hpPerLevel ?: 0
+            val extraPerLvl = after.extraHpPerLevel
+            val featRetroHp = (takenFeat?.hpPerLevel ?: 0) * plan.from
             T(
-                "$hit ${signed(con)} CON" + (if (dwarf > 0) " +$dwarf ${c.species}" else "") +
-                    (if (con != c.mod(Ability.CON)) " +${(con - c.mod(Ability.CON)) * plan.from} for earlier levels" else "") +
-                    "  =  +$hpGain HP, max ${after.maxHp}",
+                "$hit ${signed(con)} CON" +
+                    (if (extraPerLvl != 0) " ${signed(extraPerLvl)} bonus" else "") +
+                    (if (con != c.mod(Ability.CON)) " ${signed((con - c.mod(Ability.CON)) * plan.from)} CON for earlier levels" else "") +
+                    (if (featRetroHp != 0) " ${signed(featRetroHp)} feat for earlier levels" else "") +
+                    "  =  ${signed(hpGain)} HP, max ${after.maxHp}",
                 Style.Small,
                 dim = true,
                 modifier = Modifier.padding(top = 0.3f.gridUnitsAsDp()),
             )
 
             if (budget > 0) {
-                Section(if (plan.epicBoon) "Epic Boon" else "Ability scores")
+                Section("Ability scores")
                 T(
-                    if (plan.epicBoon) "+1 to one score, up to 30. Taking a different boon? Leave these and note it."
-                    else "+2 to one score or +1 to two, up to 20. Taking a feat instead? Leave these and note it.",
+                    "+2 to one score or +1 to two, up to 20 — or take a feat instead.",
                     Style.Small,
                     dim = true,
                 )
-                val spent = raise.values.sum()
-                T("Points left: ${budget - spent}", Style.Mono, modifier = Modifier.padding(vertical = 0.3f.gridUnitsAsDp()))
-                Ability.entries.forEach { a ->
-                    val now = c.score(a)
-                    val r = raise[a] ?: 0
-                    TapRow(onClick = {
-                        // each tap adds one, up to the budget and the cap; past either it goes back to none
-                        val next = r + 1
-                        raise = if (spent - r + next <= budget && now + next <= boonCap) raise + (a to next) else raise - a
-                    }) {
-                        T(a.short + "  ", Style.Mono)
-                        T(a.long, Style.Body, Modifier.weight(1f))
-                        T(if (r > 0) "$now → ${now + r}" else "$now", Style.Mono, dim = r == 0)
+                TapRow(onClick = {
+                    navigateTo(
+                        screenFactory = { FeatEditorScreen(it, takenFeat?.name ?: "Take a feat", takenFeat, allowRemove = takenFeat != null) },
+                        resultCallback = { r ->
+                            when (r) {
+                                is FeatEditResult.Saved -> {
+                                    takenFeat = r.feat
+                                    raise = emptyMap()
+                                }
+                                FeatEditResult.Removed -> takenFeat = null
+                            }
+                        },
+                    )
+                }) {
+                    T(if (takenFeat != null) "Feat: ${takenFeat!!.name}" else "Take a feat instead", Style.Body, Modifier.weight(1f))
+                    T(if (takenFeat != null) "edit ›" else "›", Style.Small, dim = true)
+                }
+                takenFeat?.summary()?.takeIf { it.isNotEmpty() }?.let {
+                    T(it, Style.Small, dim = true)
+                }
+                if (takenFeat == null) {
+                    val spent = raise.values.sum()
+                    T("Points left: ${budget - spent}", Style.Mono, modifier = Modifier.padding(vertical = 0.3f.gridUnitsAsDp()))
+                    Ability.entries.forEach { a ->
+                        val now = c.score(a)
+                        val r = raise[a] ?: 0
+                        TapRow(onClick = {
+                            // each tap adds one, up to the budget and the cap; past either it goes back to none
+                            val next = r + 1
+                            raise = if (spent - r + next <= budget && now + next <= 20) raise + (a to next) else raise - a
+                        }) {
+                            T(a.short + "  ", Style.Mono)
+                            T(a.long, Style.Body, Modifier.weight(1f))
+                            T(if (r > 0) "$now → ${now + r}" else "$now", Style.Mono, dim = r == 0)
+                        }
                     }
                 }
             }
@@ -223,11 +298,11 @@ class LevelUpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seale
                 if (expertise.isNotEmpty()) T(expertise.sortedBy { it.ordinal }.joinToString(", ") { it.label }, Style.Small)
             }
 
-            if (plan.newSlots != plan.oldSlots) {
+            if (previewSlots != plan.oldSlots) {
                 Section("Spell slots")
-                plan.newSlots.indices.filter { plan.newSlots[it] > 0 || plan.oldSlots.getOrElse(it) { 0 } > 0 }.forEach { i ->
+                previewSlots.indices.filter { previewSlots[it] > 0 || plan.oldSlots.getOrElse(it) { 0 } > 0 }.forEach { i ->
                     val was = plan.oldSlots.getOrElse(i) { 0 }
-                    val now = plan.newSlots[i]
+                    val now = previewSlots[i]
                     TapRow(onClick = null) {
                         T(ordinal(i + 1), Style.Body, Modifier.weight(1f))
                         T(if (was == now) "$now" else "$was → $now", Style.Mono, dim = was == now)

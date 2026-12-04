@@ -51,8 +51,11 @@ class PickScreen(
                         }
                     }
                     readKind?.let { k ->
-                        TapRow(onClick = { openEntry(k, readName(i)) }, Modifier.weight(0.2f)) {
-                            T("›", Style.Heading, dim = true)
+                        val target = readName(i)
+                        if (target.isNotBlank()) {
+                            TapRow(onClick = { openEntry(k, target) }, Modifier.weight(0.2f)) {
+                                T("›", Style.Heading, dim = true)
+                            }
                         }
                     }
                 }

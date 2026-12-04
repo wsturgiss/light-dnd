@@ -20,7 +20,16 @@ data class Entry(
     @SerialName("cr") val cr: Double? = null,
     /** Equipment weight in pounds. */
     @SerialName("w") val weight: Double? = null,
-)
+) {
+    /** Extracts the text under `# <heading>` up to the next `# ` heading, or null if absent. */
+    fun section(heading: String): String? {
+        val lines = body.lines()
+        val start = lines.indexOfFirst { it.startsWith("# ") && it.drop(2).trim().equals(heading, ignoreCase = true) }
+        if (start < 0) return null
+        val end = ((start + 1) until lines.size).firstOrNull { lines[it].startsWith("# ") } ?: lines.size
+        return lines.subList(start + 1, end).joinToString("\n").trim().takeIf { it.isNotEmpty() }
+    }
+}
 
 enum class Kind(val file: String, val label: String, val one: String) {
     Spells("spells", "Spells", "spell"),
@@ -28,18 +37,19 @@ enum class Kind(val file: String, val label: String, val one: String) {
     Conditions("conditions", "Conditions", "condition"),
     MagicItems("magic-items", "Magic items", "magic item"),
     Equipment("equipment", "Equipment", "item"),
-    Species("species", "Species", "species"),
+    Races("races", "Races", "race"),
+    Backgrounds("backgrounds", "Backgrounds", "background"),
     Feats("feats", "Feats", "feat"),
     Features("features", "Class features", "class feature"),
     Rules("rules", "Rules", "rule"),
     ;
 
     companion object {
-        fun ofFile(file: String?): Kind? = entries.find { it.file == file }
+        fun ofFile(file: String?): Kind? = if (file == "species") Races else entries.find { it.file == file }
     }
 }
 
-/** The bundled SRD 5.2, loaded a list at a time on first use and kept for the life of the process. */
+/** The bundled SRD 5.1 (2014 rules), loaded a list at a time on first use and kept for the life of the process. */
 object Srd {
     private val json = Json { ignoreUnknownKeys = true }
     private val cache = ConcurrentHashMap<Kind, List<Entry>>()
@@ -64,20 +74,12 @@ object Srd {
         load(context, kind).find { it.name.equals(name, ignoreCase = true) }
 
     /**
-     * Names that start with the query come first, then names containing it, then
-     * entries that only mention it in their text.
+     * Ranked search across [kinds]: name prefix, name/token contains, common rules synonyms,
+     * body mentions, and typo-tolerant fuzzy name fallback.
      */
     fun search(context: SealedLightContext, kinds: List<Kind>, query: String): List<Pair<Kind, Entry>> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
+        if (query.isBlank()) return emptyList()
         val all = kinds.flatMap { k -> load(context, k).map { k to it } }
-        val starts = all.filter { it.second.name.startsWith(q, ignoreCase = true) }
-        val contains = all.filter { it.second.name.contains(q, ignoreCase = true) } - starts.toSet()
-        val inText = if (q.length >= 3) {
-            all.filter { it.second.body.contains(q, ignoreCase = true) } - (starts + contains).toSet()
-        } else {
-            emptyList()
-        }
-        return starts + contains + inText
+        return searchEntries(all, query)
     }
 }

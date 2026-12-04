@@ -108,7 +108,7 @@ class DdbPreviewScreen(sealedActivity: SealedLightActivity, private val id: Long
     private fun Preview(c: Character) {
         T(c.name, Style.Banner, maxLines = 2)
         T(
-            listOf("Level ${c.level}", c.species, c.className + (c.subclass.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""), c.background)
+            listOf("Level ${c.level}", c.subrace.ifEmpty { c.race }, c.className + (c.subclass.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""), c.background)
                 .filter { it.isNotBlank() }.joinToString(" · "),
             Style.Small,
             dim = true,
