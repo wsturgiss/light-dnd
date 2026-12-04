@@ -1,8 +1,9 @@
 # light-dnd
 
 A D&D 5e companion for the Light Phone III: dice, character sheets, a bag,
-spell slots, and the SRD 5.1 (the 2014 rules) for looking things up at the table. Everything is
-on the phone; it never touches the network.
+spell slots, and the SRD 5.1 (the 2014 rules) for looking things up at the table. Everything runs
+locally on the phone — the only network request is the optional public character import from
+D&D Beyond (`Characters › Import from D&D Beyond`, a read-only fetch of the character ID you enter).
 
 Typeset in MEK Sans, IBM VGA 8x16 and Jacquard 24, after Script Wizards'
 typewriter sheets and their athanor desktop ([visual style](docs/visual-style.md)).
