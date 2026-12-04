@@ -378,6 +378,35 @@ class EntryScreen(
     }
 }
 
+/** One racial trait extracted from its SRD race entry, with a link to the full race below. */
+class RaceTraitScreen(
+    sealedActivity: SealedLightActivity,
+    private val raceName: String,
+    private val traitName: String,
+) : DndScreen<Unit>(sealedActivity) {
+
+    @Composable
+    override fun Content() {
+        val race = remember { Srd.find(lightContext, Kind.Races, raceName) }
+        val body = remember { race?.section(traitName) }
+        ScrollPage(scroll, title = raceName, onBack = { goBack(null) }) {
+            if (race == null || body == null) {
+                T("Not found: $traitName", Style.Body)
+                return@ScrollPage
+            }
+            T(traitName, Style.Banner, Modifier.padding(top = 0.5f.gridUnitsAsDp()))
+            T("$raceName trait", Style.Small, dim = true)
+            Spacer(Modifier.height(0.8f.gridUnitsAsDp()))
+            Markup(body, onRoll = { roll(it, traitName) })
+            Rule(Modifier.padding(top = 1.2f.gridUnitsAsDp(), bottom = 0.4f.gridUnitsAsDp()))
+            TapRow(onClick = { openEntry(Kind.Races, raceName) }) {
+                T("Full $raceName entry", Style.Body, Modifier.weight(1f), dim = true)
+                T("›", Style.Heading, dim = true)
+            }
+        }
+    }
+}
+
 /** Table-side cheat sheet of core SRD 5.1 rules, plus how to add non-SRD content. */
 class HelpScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedActivity) {
 

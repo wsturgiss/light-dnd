@@ -71,7 +71,9 @@ class FeaturesScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(seal
                 else -> {
                     // the SRD's Human has no named traits; its entry is still worth a tap
                     if (race.traits.isEmpty()) Link(c.race, "race") { openEntry(Kind.Races, c.race) }
-                    race.traits.forEach { trait -> Link(trait, null) { openEntry(Kind.Races, c.race) } }
+                    race.traits.forEach { trait ->
+                        Link(trait, null) { navigateTo(screenFactory = { RaceTraitScreen(it, c.race, trait) }) }
+                    }
                     if (c.subrace.isNotEmpty()) Link(c.subrace, race.choice) { openEntry(Kind.Races, c.subrace) }
                     else race.choice?.let { T("No ${it.lowercase()} chosen yet.", Style.Small, dim = true) }
                 }

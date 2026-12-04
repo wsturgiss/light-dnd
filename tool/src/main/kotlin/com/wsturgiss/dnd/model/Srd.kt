@@ -20,7 +20,16 @@ data class Entry(
     @SerialName("cr") val cr: Double? = null,
     /** Equipment weight in pounds. */
     @SerialName("w") val weight: Double? = null,
-)
+) {
+    /** Extracts the text under `# <heading>` up to the next `# ` heading, or null if absent. */
+    fun section(heading: String): String? {
+        val lines = body.lines()
+        val start = lines.indexOfFirst { it.startsWith("# ") && it.drop(2).trim().equals(heading, ignoreCase = true) }
+        if (start < 0) return null
+        val end = ((start + 1) until lines.size).firstOrNull { lines[it].startsWith("# ") } ?: lines.size
+        return lines.subList(start + 1, end).joinToString("\n").trim().takeIf { it.isNotEmpty() }
+    }
+}
 
 enum class Kind(val file: String, val label: String, val one: String) {
     Spells("spells", "Spells", "spell"),

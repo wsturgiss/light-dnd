@@ -71,4 +71,20 @@ class SearchTest {
         }
         assertTrue("Ch. 11" in bookPointer(Kind.entries))
     }
+
+    @Test
+    fun everySrdRaceTraitExtractsCleanlyFromItsRaceEntry() {
+        val made: Creation = json.decodeFromString(java.io.File("src/main/assets/srd/creation.json").readText())
+        val races = allEntries.filter { it.first == Kind.Races }.associate { it.second.name to it.second }
+        made.species.forEach { (raceName, data) ->
+            val entry = races.getValue(raceName)
+            data.traits.forEach { trait ->
+                val text = entry.section(trait)
+                assertTrue(!text.isNullOrBlank(), "Missing section $trait in $raceName")
+                assertTrue(text.lines().none { it.startsWith("# ") }, "Section $trait in $raceName leaked next heading")
+            }
+        }
+        assertTrue("frightened" in races.getValue("Halfling").section("Brave")!!)
+        assertTrue("2d6" in races.getValue("Dragonborn").section("Breath Weapon")!!)
+    }
 }
