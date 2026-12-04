@@ -177,7 +177,7 @@ class TextEntryScreen(
                 onBack = { goBack(null) },
                 keyboardOptionsFlow = keyboardOptions,
                 singleLine = singleLine,
-                initialCaps = true,
+                autoCapitalize = true,
                 submitLabel = "DONE",
                 modifier = Modifier.background(LightThemeTokens.colors.background),
             )
