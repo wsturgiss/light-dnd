@@ -1,8 +1,9 @@
 [tool]
 id = "com.wsturgiss.dnd"
-label = "D&D"
-versionCode = 1
-versionName = "0.1.0"
+# Avoid '&' in the manifest label: Android's apkanalyzer fails to parse unescaped '&' during Light signing.
+label = "DnD"
+versionCode = 2
+versionName = "0.1.1"
 # INTERNET: fetching a public character from D&D Beyond (Characters › Import).
 permissions = ["android.permission.INTERNET"]
 # tool-manager-provider: the save file is reachable through the Tool Manager (sync with light-web).
