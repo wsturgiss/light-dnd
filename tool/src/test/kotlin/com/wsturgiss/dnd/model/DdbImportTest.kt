@@ -21,7 +21,8 @@ class DdbImportTest {
         assertEquals("Fighter", c.className)
         assertEquals("Champion", c.subclass)
         assertEquals(4, c.level)
-        assertEquals("Human", c.species)
+        assertEquals("Human", c.race)
+        assertEquals("", c.subrace)
         assertEquals("Soldier", c.background)
         // 18 STR +2 (Soldier); 11 CON +1 +1 (ASI) +1 (Soldier)
         assertEquals(
@@ -110,6 +111,22 @@ class DdbImportTest {
         assertEquals(3, odd.level)
         assertEquals(12, odd.score(Ability.DEX))
         assertEquals("Plate Armor", odd.wearing)
+    }
+
+    @Test
+    fun aSubraceComesAsRaceAndSubrace() {
+        val c = DdbImport.parse(
+            """{"data":{"classes":[{"level":1,"isStartingClass":true,"definition":{"name":"Cleric"},"subclassDefinition":{"name":"Life Domain"}}],""" +
+                """"race":{"isSubRace":true,"baseRaceName":"Dwarf","fullName":"Hill Dwarf","baseName":"Hill Dwarf"}}}""",
+        )
+        assertEquals("Dwarf", c.race)
+        assertEquals("Hill Dwarf", c.subrace)
+        assertEquals(25, c.speed)
+        // the 2014 Cleric has its domain from 1st level
+        assertEquals("Life Domain", c.subclass)
+        val plain = DdbImport.parse("""{"data":{"race":{"isSubRace":false,"baseRaceName":"Tiefling","fullName":"Tiefling","baseName":"Tiefling"}}}""")
+        assertEquals("Tiefling", plain.race)
+        assertEquals("", plain.subrace)
     }
 
     @Test

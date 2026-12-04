@@ -85,7 +85,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) : DndScreen<Unit>(sealedAc
                     ?: "${c.spells.size} known") {
                     navigateTo(screenFactory = { SpellsScreen(it) })
                 }
-                Menu("Features", c.feats.size.let { n -> "${c.species.ifEmpty { "traits" }}${if (n > 0) "  ·  $n feat${if (n == 1) "" else "s"}" else ""}" }) {
+                Menu("Features", c.feats.size.let { n -> "${c.race.ifEmpty { "traits" }}${if (n > 0) "  ·  $n feat${if (n == 1) "" else "s"}" else ""}" }) {
                     navigateTo(screenFactory = { FeaturesScreen(it) })
                 }
                 Menu("Look up", "spells, monsters, rules") {

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Turn the 5e-bits SRD 5.2 JSON into the compact assets the tool reads.
+"""Turn the 5e-bits SRD 5.1 (2014 rules) JSON into the compact assets the tool reads.
+
+The campaign plays the 2014 rules, so everything here is the SRD 5.1. `data/check_srd51.py`
+then checks the output against the text of Wizards' own SRD 5.1 PDF.
 
     ./data/build_srd.py            # fetch from GitHub, write tool/src/main/assets/srd/
     ./data/build_srd.py <dir>      # read 5e-SRD-*.json already downloaded to <dir>
@@ -24,21 +27,31 @@ import re
 import sys
 import urllib.request
 
-SOURCE = "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2024/en/5e-SRD-{}.json"
+SOURCE = "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-{}.json"
 OUT = pathlib.Path(__file__).resolve().parent.parent / "tool/src/main/assets/srd"
 ABILITIES = ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"]
 
 
 def load(name, src_dir):
+    name = name.removeprefix("5e-SRD-")
     if src_dir:
-        return json.loads((pathlib.Path(src_dir) / f"{name}.json").read_text())
-    with urllib.request.urlopen(SOURCE.format(name)) as r:
-        return json.load(r)
+        data = json.loads((pathlib.Path(src_dir) / f"5e-SRD-{name}.json").read_text())
+    else:
+        with urllib.request.urlopen(SOURCE.format(name)) as r:
+            data = json.load(r)
+    return numbers(data)
+
+
+def numbers(x):
+    """5e-bits' 2014 files are consistent; this only guards against numbers stored as strings."""
+    return x
 
 
 def clean(text):
-    """SRD text uses markdown line breaks ("  \n") and stray spaces after them."""
-    text = text.replace("’", "'")
+    """SRD text uses markdown line breaks ("  \n") and stray spaces after them; 5.1 text comes as paragraphs."""
+    if isinstance(text, list):
+        text = "\n\n".join(text)
+    text = (text or "").replace("’", "'").replace("--", "-")
     text = re.sub(r" *\n *", "\n", text.strip())
     return re.sub(r"\n{3,}", "\n\n", text)
 
@@ -55,9 +68,22 @@ def ordinal(n):
     return {1: "1st", 2: "2nd", 3: "3rd"}.get(n, f"{n}th")
 
 
+# Spells whose 5e-bits text differs from the SRD 5.1 PDF, with the PDF's wording (checked by check_srd51.py).
+SPELL_TEXT = pathlib.Path(__file__).resolve().parent / "srd51_spell_text.json"
+
+
 def spells(src):
+    fixes = {k: v for k, v in json.loads(SPELL_TEXT.read_text()).items() if not k.startswith("_")}
+    unknown = set(fixes) - {s["name"] for s in src}
+    if unknown:
+        sys.exit(f"srd51_spell_text.json names spells 5e-bits doesn't have: {sorted(unknown)}")
     out = []
     for s in src:
+        fix = fixes.get(s["name"])
+        if fix:
+            s = {**s, **{k: v for k, v in fix.items() if k in ("desc", "higher_level")}}
+            if "material" in fix:
+                s["material"] = fix["material"][0].upper() + fix["material"][1:]
         level = s["level"]
         school = s["school"]["name"]
         kind = f"{school} cantrip" if level == 0 else f"{ordinal(level)}-level {school.lower()}"
@@ -65,14 +91,17 @@ def spells(src):
         classes = [c["name"] for c in s.get("classes", [])]
         comps = ", ".join(s.get("components", []))
         if s.get("material"):
-            comps += f" ({s['material']})"
+            comps += f" ({s['material'].rstrip('.')})"
+        duration = s["duration"]
+        if s.get("concentration") and not duration.lower().startswith("concentration"):
+            duration = f"Concentration, {duration[0].lower()}{duration[1:]}"
         body = [
             f"@ Cast   {s['casting_time']}" + ("  ritual" if s.get("ritual") else ""),
             f"@ Range  {s['range']}",
-            f"@ Time   {s['duration']}",
+            f"@ Time   {duration}",
             f"Components: {comps}",
             "",
-            clean(s["description"]),
+            clean(s["desc"]),
         ]
         if s.get("higher_level"):
             body += ["", "# At higher levels", clean(s["higher_level"])]
@@ -92,12 +121,13 @@ def monsters(src):
     for m in src:
         cr = m["challenge_rating"]
         cr_text = {0.125: "1/8", 0.25: "1/4", 0.5: "1/2"}.get(cr, str(int(cr)) if cr == int(cr) else str(cr))
-        ac = m["armor_class"][0]["value"]
+        ac = m["armor_class"][0]
+        ac_text = f"{ac['value']}" + (f" ({ac['type']})" if ac.get("type") not in (None, "dex") else "")
         speed = ", ".join(v if k == "walk" else f"{k} {v}" for k, v in m["speed"].items() if isinstance(v, str))
         scores = [m[a] for a in ABILITIES]
         rows = [f"{a[:3].upper()} {s:>2} {signed(mod(s)):>2}" for a, s in zip(ABILITIES, scores)]
         body = [
-            f"@ AC {ac}   HP {m['hit_points']} ({m['hit_points_roll']})",
+            f"@ AC {ac_text}   HP {m['hit_points']} ({m['hit_points_roll']})",
             f"@ Speed {speed}",
             "",
             "@ " + "   ".join(rows[:3]),
@@ -123,8 +153,7 @@ def monsters(src):
         body.append(f"Languages: {m.get('languages') or 'none'}")
         body.append(f"CR {cr_text} ({m['xp']:,} XP)  PB +{m['proficiency_bonus']}")
         for title, key in (("Traits", "special_abilities"), ("Actions", "actions"),
-                           ("Bonus actions", "bonus_actions"), ("Reactions", "reactions"),
-                           ("Legendary actions", "legendary_actions")):
+                           ("Reactions", "reactions"), ("Legendary actions", "legendary_actions")):
             items = m.get(key) or []
             if not items:
                 continue
@@ -132,15 +161,16 @@ def monsters(src):
             for a in items:
                 usage = a.get("usage") or {}
                 note = ""
-                if usage.get("type") == "per day":
+                if usage.get("type") == "per day" and "/Day" not in a["name"]:
                     note = f" ({usage['times']}/day)"
-                elif usage.get("type") == "recharge on roll":
+                elif usage.get("type") == "recharge on roll" and "Recharge" not in a["name"]:
                     note = f" (recharge {usage.get('min_value', 6)}-6)"
+                elif usage.get("type") == "recharge after rest" and "Recharge" not in a["name"]:
+                    note = " (recharges after a " + " or ".join(usage.get("rest_types", ["rest"])) + " rest)"
                 body.append(f"**{a['name']}{note}.** {clean(a['desc'])}")
-        size_type = f"{m['size']} {m['type']}"
         out.append({
             "n": m["name"],
-            "m": f"CR {cr_text} · {size_type}",
+            "m": f"CR {cr_text} · {m['size']} {m['type']}",
             "b": "\n".join(body),
             "cr": cr,
         })
@@ -148,20 +178,20 @@ def monsters(src):
 
 
 def conditions(src):
-    return [{"n": c["name"], "m": "Condition", "b": clean(c["description"])} for c in src]
+    return [{"n": c["name"], "m": "Condition", "b": clean(c["desc"])} for c in src]
 
 
 def magic_items(src):
     out = []
     for i in src:
-        if i.get("variants"):
-            continue  # the +1/+2/+3 entries each carry the full text
+        if i.get("variant"):
+            continue  # 5e-bits writes a text per variant; the SRD's own is the parent's, with its table
         desc = clean(i["desc"])
-        # The first line restates type and rarity ("Weapon (Rare)"): keep it as a
+        # The first paragraph restates type and rarity ("Weapon (any sword), rare"): keep it as a
         # mono line so it reads as a header, not as the opening of the prose.
         first, _, rest = desc.partition("\n")
         meta = [i["equipment_category"]["name"], i["rarity"]["name"]]
-        if i.get("attunement"):
+        if "attunement" in first:
             meta.append("attunement")
         out.append({
             "n": i["name"],
@@ -174,9 +204,13 @@ def magic_items(src):
 def equipment(src):
     out = []
     for e in src:
-        cats = [c["name"] for c in e["equipment_categories"]]
-        cat = next((c for c in cats if c not in ("Weapons", "Melee Weapons", "Ranged Weapons",
-                                                  "Simple Weapons", "Martial Weapons", "Armor")), cats[0])
+        if e.get("weapon_category"):
+            cat = f"{e['category_range']} Weapon"
+        elif e.get("armor_category"):
+            cat = "Shield" if e["armor_category"] == "Shield" else f"{e['armor_category']} Armor"
+        else:
+            cat = (e.get("gear_category") or e.get("tool_category") or e.get("vehicle_category") or e["equipment_category"])
+            cat = cat["name"] if isinstance(cat, dict) else cat
         cost = f"{e['cost']['quantity']} {e['cost']['unit']}" if e.get("cost") else ""
         weight = f"{e['weight']:g} lb" if e.get("weight") else ""
         body = []
@@ -190,20 +224,21 @@ def equipment(src):
             body.append(f"@ Range {e['range']['normal']}/{e['range']['long']} ft.")
         if e.get("properties"):
             body.append("Properties: " + ", ".join(p["name"] for p in e["properties"]))
-        if e.get("mastery"):
-            body.append(f"Mastery: {e['mastery']['name']}")
         if e.get("armor_class"):
             a = e["armor_class"]
             ac = f"{a['base']}" + (" + Dex" if a.get("dex_bonus") else "")
             if a.get("max_bonus"):
                 ac += f" (max {a['max_bonus']})"
-            body.append(f"@ AC {ac}")
+            body.append(f"@ AC {('+' + ac) if e.get('armor_category') == 'Shield' else ac}")
             if e.get("str_minimum"):
                 body.append(f"Strength {e['str_minimum']} required")
             if e.get("stealth_disadvantage"):
                 body.append("Disadvantage on Stealth")
-        if e.get("description"):
-            body += ["", clean(e["description"])]
+        if e.get("contents"):
+            body.append("Holds: " + ", ".join(f"{c['quantity']} {c['item']['name']}" if c["quantity"] > 1 else c["item"]["name"]
+                                              for c in e["contents"]))
+        if e.get("desc") and e["name"] not in NOT_SRD_TEXT:
+            body += ["", clean(e["desc"])]
         out.append({
             "n": e["name"],
             "m": " · ".join(x for x in (cat, cost, weight) if x),
@@ -213,167 +248,238 @@ def equipment(src):
     return out
 
 
+# Pack contents 5e-bits describes in its own words; the SRD only names them in the packs.
+NOT_SRD_TEXT = {"Alms box", "Block of incense", "Censer", "Little bag of sand", "Small knife", "String (10 feet)", "Vestments"}
+
+
 def starting_gear(classes, backgrounds, equipment_src):
-    """Each class's and background's starting-equipment options, in book order.
+    """Each class's and background's starting equipment as lettered options.
 
-        {"Fighter": [{"i": [[name, count, weight, in_srd], ...], "gp": 4}, ...], "Soldier": [...]}
+        {"Fighter": [{"i": [[name, count, weight, in_srd], ...], "gp": 0}, ...], "Acolyte": [...]}
 
-    An item "of your choice" (a gaming set, an instrument) goes in under its generic name, with a
-    fifth element listing what it can be: [[name, weight], ...].
+    SRD 5.1 gives each class several "(a) ... or (b) ..." choices plus fixed items. Option A takes
+    every (a), option B every (b) (or the last there is), and so on: each is a legal kit, though
+    not every mix. An item "of your choice" (a martial weapon, an instrument) goes in under its
+    generic name, with a fifth element listing what it can be: [[name, weight], ...].
     """
     by_index = {e["index"]: e for e in equipment_src}
     in_category = {}
     for e in equipment_src:
-        for c in e["equipment_categories"]:
-            in_category.setdefault(c["index"], []).append(e)
+        in_category.setdefault(e["equipment_category"]["index"], []).append(e)
+    cats = {}
 
     def each(e):
         # the SRD weighs some things by the bundle (20 arrows: 1 lb); the bag weighs each one
         return ((e or {}).get("weight") or 0) / ((e or {}).get("quantity") or 1)
 
-    def choices(choice):
-        src = choice["from"]
-        if src["option_set_type"] == "equipment_category":
-            return [[e["name"], each(e)] for e in in_category.get(src["equipment_category"]["index"], [])]
-        return [c for o in src["options"] for c in choices(o["choice"])]
+    def category(index):
+        if index not in cats:
+            cats[index] = [[e["name"], each(e)] for e in in_category.get(index, [])]
+            if not cats[index]:
+                # categories like "martial-melee-weapons" are filters over weapons
+                parts = index.split("-")
+                rng = "Melee" if "melee" in parts else "Ranged" if "ranged" in parts else None
+                kind = "Simple" if "simple" in parts else "Martial" if "martial" in parts else None
+                cats[index] = [[e["name"], each(e)] for e in equipment_src if e.get("weapon_category")
+                               and (kind is None or e["weapon_category"] == kind) and (rng is None or e["weapon_range"] == rng)]
+                if "weapon" not in index:
+                    cats[index] = [[e["name"], each(e)] for e in equipment_src
+                                   if index in (e.get("gear_category") or {}).get("index", "") or
+                                   index.removesuffix("s") in (e.get("tool_category") or "").lower().replace(" ", "-")]
+        return cats[index]
 
-    def item(it):
-        if it["option_type"] == "counted_reference":
-            e = by_index.get(it["of"]["index"])
-            return [e["name"] if e else it["of"]["name"], it["count"], each(e), e is not None]
-        choice = it["choice"]
-        name = choice.get("desc") or choice["from"]["equipment_category"]["name"].removesuffix("s")
-        return [name.replace("’", "'"), 1, 0, False, choices(choice)]
+    def items(opt):
+        t = opt["option_type"]
+        if t == "multiple":
+            return [x for o in opt["items"] for x in items(o)]
+        if t == "counted_reference":
+            e = by_index.get(opt["of"]["index"])
+            return [[e["name"] if e else opt["of"]["name"], opt["count"], each(e), e is not None]]
+        if t == "choice":
+            ch = opt["choice"]
+            src = ch["from"]
+            if src["option_set_type"] == "equipment_category":
+                choices = category(src["equipment_category"]["index"])
+                name = src["equipment_category"]["name"].removesuffix("s")
+            else:
+                choices = [c for o in src["options"] for it in items(o) for c in ([[it[0], it[2]]] if len(it) == 4 else it[4])]
+                name = ch.get("desc") or "Item"
+            name = re.sub(r"^(a|an|any|two|one)\s+", "", name, flags=re.I).strip()
+            name = PLURALS.get(name, name)
+            name = name[0].upper() + name[1:]
+            return [[name.replace("’", "'"), ch.get("choose", 1), 0, False, choices]]
+        return []
+
+    def options(fixed, groups):
+        def alts(g):
+            return g["from"]["options"] if g["from"]["option_set_type"] == "options_array" else [{"option_type": "choice", "choice": g}]
+        width = max((len(alts(g)) for g in groups), default=1)
+        out = []
+        for k in range(width):
+            parts = list(fixed)
+            for g in groups:
+                opts = alts(g)
+                parts += items(opts[min(k, len(opts) - 1)])
+            out.append(parts)
+        return out
 
     out = {}
-    for who, options in [(c["name"], c["starting_equipment_options"]) for c in classes] + \
-                        [(b["name"], b["equipment_options"]) for b in backgrounds]:
-        parts_by_option = []
-        for opt in options[0]["from"]["options"]:
-            parts_by_option.append(list(opt["items"] if opt["option_type"] == "multiple" else [opt]))
-        if who in GEAR_FIXES:
-            GEAR_FIXES[who](parts_by_option[0])
-        out[who] = [{
-            "i": [item(p) for p in parts if p["option_type"] != "money"],
-            "gp": sum(p["count"] for p in parts if p["option_type"] == "money"),
-        } for parts in parts_by_option]
+    for c in classes:
+        fixed = [x for se in c["starting_equipment"] for x in items({"option_type": "counted_reference", "count": se["quantity"], "of": se["equipment"]})]
+        out[c["name"]] = [{"i": merge(p), "gp": 0} for p in options(fixed, c["starting_equipment_options"])]
+    for b in backgrounds:
+        fixed = [x for se in b["starting_equipment"] for x in items({"option_type": "counted_reference", "count": se["quantity"], "of": se["equipment"]})]
+        gp = (b.get("starting_gold") or {}).get("quantity", 0)
+        fixed += BACKGROUND_EXTRAS.get(b["name"], [])
+        out[b["name"]] = [{"i": merge(p), "gp": gp} for p in options(fixed, b["starting_equipment_options"])]
     for choices_ in out.values():
         for c in choices_:
             for it in c["i"]:
-                # one holy symbol is filed under the plural, the name of the kind (amulet, emblem, reliquary)
-                if it[0] == "Holy Symbols":
+                if it[0] == "Holy Symbol" or it[0].startswith("Holy Symbols"):
                     it[0] = "Holy Symbol"
     return out
 
 
-def _replace(old_index, new):
-    def fix(parts):
-        i = next(n for n, p in enumerate(parts) if p.get("of", {}).get("index") == old_index)
-        parts[i] = new
-    return fix
+PLURALS = {"Arcane Foci": "Arcane Focus", "Druidic Foci": "Druidic Focus", "Holy Symbols": "Holy Symbol"}
+
+# What the SRD 5.1's Acolyte text lists that 5e-bits' item list leaves out (they aren't SRD items).
+BACKGROUND_EXTRAS = {"Acolyte": [["Prayer book", 1, 0, False], ["Stick of incense", 5, 0, False], ["Vestments", 1, 0, False]]}
 
 
-def _ref(index, count=1):
-    return {"option_type": "counted_reference", "count": count, "of": {"index": index, "name": index}}
+def merge(parts):
+    """The same item twice in a kit is one line with the counts added."""
+    out = []
+    for p in parts:
+        same = next((q for q in out if q[0] == p[0] and len(q) == len(p) == 4), None)
+        if same:
+            same[1] += p[1]
+        else:
+            out.append(list(p))
+    return out
 
 
-def _choose(name, category):
-    return {"option_type": "choice", "choice": {"desc": name, "from": {
-        "option_set_type": "equipment_category", "equipment_category": {"index": category}}}}
-
-
-# Where 5e-bits' item list for an option disagrees with the option's own text ("desc"), the text
-# wins. Each fix edits the first option's parts, in 5e-bits' own shape.
-GEAR_FIXES = {
-    # "(a) Spear, 2 Daggers, Arcane Focus (crystal), ...": the list has Leather Armor, which sorcerers aren't trained in
-    "Sorcerer": _replace("leather-armor", _ref("spear")),
-    # "(a) Leather Armor, 2 Daggers, Musical Instrument of your choice, ...": the list leaves the instrument out
-    "Bard": lambda parts: parts.insert(2, _choose("Musical Instrument", "musical-instruments")),
+# SRD 5.1 headings for the subclasses 5e-bits names by a short form.
+SUBCLASS_NAMES = {
+    "Berserker": "Path of the Berserker", "Lore": "College of Lore", "Life": "Life Domain",
+    "Land": "Circle of the Land", "Champion": "Champion", "Open Hand": "Way of the Open Hand",
+    "Devotion": "Oath of Devotion", "Hunter": "Hunter", "Thief": "Thief", "Draconic": "Draconic Bloodline",
+    "Fiend": "The Fiend", "Evocation": "School of Evocation",
 }
 
+# The level each class picks its subclass at, by the 2014 class tables.
+SUBCLASS_LEVEL = {"Cleric": 1, "Sorcerer": 1, "Warlock": 1, "Druid": 2, "Wizard": 2}
 
-def species(src, subspecies, traits):
-    """Each species with its traits in full, then each lineage/ancestry/legacy as its own entry."""
+
+def races(src, subraces, traits):
+    """Each race with its traits in full, then each subrace as its own entry."""
     by_index = {t["index"]: t for t in traits}
+
+    def asi(bonuses):
+        return ", ".join(f"{b['ability_score']['name']} +{b['bonus']}" for b in bonuses)
 
     def body(refs):
         out = []
         for r in refs:
             t = by_index.get(r["index"])
-            if not t:
-                continue
-            at = f" (level {r['level']})" if r.get("level", 1) > 1 else ""
-            out += [f"# {t['name']}{at}", clean(t["description"]), ""]
+            if t:
+                out += [f"# {t['name']}", clean(t["desc"]), ""]
         return "\n".join(out).strip()
 
     out = []
-    for s in src:
-        kinds = [x for x in subspecies if x["species"]["index"] == s["index"]]
-        b = body(s["traits"])
-        if kinds:
-            b += "\n\n# Choose one\n" + "\n".join(f"@ {k['name'].split(': ', 1)[-1]}" for k in kinds)
-        out.append({"n": s["name"], "m": f"Species · {s.get('size') or 'Medium or Small'} · speed {s['speed']} ft.", "b": b})
-    for k in subspecies:
-        kind, _, short = k["name"].partition(": ")
-        out.append({"n": k["name"], "m": f"{kind} · {k['species']['name']}", "b": body(k["traits"])})
+    for r in src:
+        head = [f"@ Ability scores  {asi(r['ability_bonuses'])}" + (" and 2 others +1" if r.get("ability_bonus_options") else ""),
+                f"@ Size {r['size']}   Speed {r['speed']} ft.", "",
+                f"**Age.** {clean(r['age'])}", f"**Alignment.** {clean(r['alignment'])}",
+                f"**Size.** {clean(r['size_description'])}", f"**Languages.** {clean(r['language_desc'])}", ""]
+        b = "\n".join(head) + body(r["traits"])
+        if r["subraces"]:
+            b += "\n\n# Choose one\n" + "\n".join(f"@ {k['name']}" for k in r["subraces"])
+        out.append({"n": r["name"], "m": f"Race · {r['size']} · speed {r['speed']} ft.", "b": b})
+    for k in subraces:
+        b = f"@ Ability scores  {asi(k['ability_bonuses'])}\n\n{clean(k['desc'])}\n\n" + body(k["racial_traits"])
+        out.append({"n": k["name"], "m": f"Subrace · {k['race']['name']}", "b": b.strip()})
     return out
 
 
-def feats(src):
+def fighting_styles(features):
+    """Fighting Style options, by their short names, once each (the Fighter's text is the full one)."""
+    seen = {}
+    for f in features:
+        if f["name"].startswith("Fighting Style: "):
+            short = f["name"].removeprefix("Fighting Style: ")
+            seen.setdefault(short, {"n": short, "m": "Fighting style", "b": clean(f["desc"]), "by": []})
+            seen[short]["by"].append(f["class"]["name"])
+    return list(seen.values())
+
+
+def feats(src, styles):
     out = []
     for f in src:
-        kind = {"origin": "Origin feat", "general": "General feat", "fighting-style": "Fighting style",
-                "epic-boon": "Epic boon"}.get(f.get("type"), "Feat")
-        body = clean(f["description"])
-        if f.get("prerequisites") or f.get("prerequisite_options"):
-            pre = f.get("prerequisites") or []
-            text = ", ".join(p.get("desc") or p.get("name") or json.dumps(p) for p in pre if isinstance(p, dict))
-            if text:
-                body = f"Prerequisite: {text}\n\n" + body
-        if f.get("repeatable"):
-            body += "\n\n" + clean(f["repeatable"]) if isinstance(f["repeatable"], str) else ""
-        out.append({"n": f["name"], "m": kind, "b": body})
+        body = clean(f["desc"])
+        pre = [f"{p['ability_score']['name']} {p['minimum_score']}" for p in f.get("prerequisites") or [] if p.get("ability_score")]
+        if pre:
+            body = f"Prerequisite: {', '.join(pre)} or higher\n\n" + body
+        out.append({"n": f["name"], "m": "Feat", "b": body})
+    out += [{k: v for k, v in s.items() if k != "by"} for s in styles]
     return out
 
 
 def feature_names(features, subclasses):
-    """Look up names for class and subclass features: a name two classes share gets its class."""
-    from collections import Counter
-    # 5e-bits lists subclass features in Features too; count them once, from the subclasses
-    counts = Counter(f["name"] for f in features if not f.get("subclass"))
+    """Look up names for class and subclass features: a name two classes share gets its class or subclass."""
+    from collections import defaultdict
+    owners = defaultdict(set)
+    for f in features:
+        if f.get("parent") or f["name"].startswith("Fighting Style: "):
+            continue
+        owners[f["name"]].add(SUBCLASS_NAMES[f["subclass"]["name"]] if f.get("subclass") else f["class"]["name"])
     for sc in subclasses:
-        counts.update(x["name"] for x in sc["features"])
+        owners[SUBCLASS_NAMES[sc["name"]]].add("subclass")
     names = {}
     for f in features:
-        if not f.get("subclass"):
-            names[f["index"]] = f["name"] if counts[f["name"]] == 1 else f"{f['name']} ({f['class']['name']})"
-    for sc in subclasses:
-        for x in sc["features"]:
-            names[(sc["index"], x["name"])] = x["name"] if counts[x["name"]] == 1 else f"{x['name']} ({sc['name']})"
+        owner = SUBCLASS_NAMES[f["subclass"]["name"]] if f.get("subclass") else f["class"]["name"]
+        names[f["index"]] = f["name"] if len(owners[f["name"]]) <= 1 else f"{f['name']} ({owner})"
     return names
 
 
 def class_features(features, subclasses, names):
-    out = []
+    """One entry per feature name: the text, the levels it comes at, and its options (a land, a fighting style)."""
+    from collections import OrderedDict
+    by_name = OrderedDict()
+    children = {}
     for f in features:
-        if f.get("subclass"):
-            continue  # subclass features come from the subclasses, with their levels
-        out.append({"n": names[f["index"]], "m": f"{f['class']['name']} {f['level']['name'].rsplit(' ', 1)[-1]}",
-                    "b": clean(f.get("description", ""))})
+        if f.get("parent"):
+            children.setdefault(f["parent"]["index"], []).append(f)
+    for f in features:
+        if f.get("parent") or f["name"].startswith("Fighting Style: "):
+            continue
+        n = names[f["index"]]
+        owner = SUBCLASS_NAMES[f["subclass"]["name"]] if f.get("subclass") else f["class"]["name"]
+        e = by_name.setdefault(n, {"n": n, "owner": owner, "levels": [], "b": clean(f["desc"])})
+        e["levels"].append(f["level"])
+        for c in children.get(f["index"], []):
+            if not c["name"].startswith("Fighting Style: "):
+                e["b"] += f"\n\n# {c['name'].split(': ', 1)[-1]}\n{clean(c['desc'])}"
+    out = []
+    for e in by_name.values():
+        lv = sorted(set(e["levels"]))
+        out.append({"n": e["n"], "m": f"{e['owner']} {', '.join(map(str, lv))}", "b": e["b"]})
     for sc in subclasses:
-        lines = [clean(sc.get("description", "")), "", "# Features"] + \
-                [f"@ {x['level']:>2}  {names[(sc['index'], x['name'])]}" for x in sc["features"]]
-        out.append({"n": sc["name"], "m": f"{sc['class']['name']} subclass", "b": "\n".join(lines).strip()})
-        for x in sc["features"]:
-            out.append({"n": names[(sc["index"], x["name"])], "m": f"{sc['name']} {x['level']}",
-                        "b": clean(x.get("description", ""))})
+        full = SUBCLASS_NAMES[sc["name"]]
+        mine = [f for f in features if f.get("subclass", {}).get("name") == sc["name"] and not f.get("parent")]
+        seen, lines = set(), []
+        for f in sorted(mine, key=lambda f: f["level"]):
+            if names[f["index"]] not in seen:
+                seen.add(names[f["index"]])
+                lines.append(f"@ {f['level']:>2}  {names[f['index']]}")
+        out.append({"n": full, "m": f"{sc['class']['name']} subclass · {sc['subclass_flavor']}",
+                    "b": "\n".join([clean(sc["desc"]), "", "# Features"] + lines).strip()})
     return out
 
 
-ABBR = {"strength": "STR", "dexterity": "DEX", "constitution": "CON", "intelligence": "INT", "wisdom": "WIS", "charisma": "CHA"}
+SKILL_NAMES = {"Animal Handling", "Sleight of Hand"}
 
 
-def creation(classes, levels, features, subclasses, species_src, subspecies, backgrounds, feats_src, languages, names):
+def creation(classes, levels, features, subclasses, race_src, subraces, backgrounds, feats_src, styles, languages, names):
     """What the character builder chooses from, as names that match Look up entries."""
     def skill_names(pc):
         return [o["item"]["name"].removeprefix("Skill: ") for o in pc["from"]["options"] if "skill" in o["item"]["index"]]
@@ -381,103 +487,129 @@ def creation(classes, levels, features, subclasses, species_src, subspecies, bac
     out = {"classes": {}, "species": {}, "backgrounds": {}, "feats": {}, "languages": {}}
     for c in classes:
         skill_choice = next(pc for pc in c["proficiency_choices"] if "skill" in json.dumps(pc["from"]))
-        other = [pc["desc"].replace("’", "'").replace("â€™", "'") for pc in c["proficiency_choices"] if pc is not skill_choice]
+        other = [pc["desc"].replace("’", "'") for pc in c["proficiency_choices"] if pc is not skill_choice]
         sc = next((x for x in subclasses if x["class"]["index"] == c["index"]), None)
         rows = []
         for lv in range(1, 21):
             row = next(x for x in levels if x.get("class", {}).get("index") == c["index"]
                        and x["level"] == lv and not x.get("subclass"))
+            sub = next((x for x in levels if sc and x.get("subclass", {}).get("index") == sc["index"] and x["level"] == lv), None)
             casting = row.get("spellcasting") or {}
             rows.append({
-                "f": [names[f["index"]] for f in row["features"] if f["index"] in names],
-                "sf": [names[(sc["index"], x["name"])] for x in sc["features"] if x["level"] == lv] if sc else [],
+                "f": list(dict.fromkeys(names[f["index"]] for f in row["features"] if f["index"] in names
+                                        and not f["name"].startswith("Fighting Style: "))),
+                "sf": list(dict.fromkeys(names[f["index"]] for f in (sub or {}).get("features", []) if f["index"] in names)),
                 "c": casting.get("cantrips_known", 0),
-                "p": casting.get("prepared_spells", 0),
+                # spells known; 0 for the classes that prepare from their whole list (worked out from level and score)
+                "p": casting.get("spells_known", 0),
             })
         out["classes"][c["name"]] = {
             "hitDie": c["hit_die"],
             "saves": [s["name"] for s in c["saving_throws"]],
             "skills": skill_names(skill_choice),
             "skillCount": skill_choice["choose"],
-            "training": [p["name"].removeprefix("Tool: ") for p in c["proficiencies"] if not p["name"].startswith("Saving Throw")],
+            "training": [p["name"].removeprefix("Tool: ") for p in c["proficiencies"]
+                         if not p["name"].startswith("Saving Throw") and not p["name"].startswith("Skill: ")],
             "toolChoice": other[0] if other else None,
-            "subclass": sc["name"] if sc else None,
+            "subclass": SUBCLASS_NAMES[sc["name"]] if sc else None,
+            "subclassLevel": SUBCLASS_LEVEL.get(c["name"], 3),
+            "styles": [s["n"] for s in styles if c["name"] in s["by"]],
             "levels": rows,
         }
-    for s in species_src:
-        kinds = [k["name"] for k in subspecies if k["species"]["index"] == s["index"]]
-        out["species"][s["name"]] = {
-            "size": s.get("size") or "Medium or Small",
-            "traits": [t["name"] for t in s["traits"]],
-            "choice": kinds[0].split(": ")[0] if kinds else None,
-            "options": kinds,
+    for r in race_src:
+        kinds = [k for k in subraces if k["race"]["index"] == r["index"]]
+        out["species"][r["name"]] = {
+            "size": r["size"],
+            "traits": [t["name"] for t in r["traits"]],
+            "choice": "Subrace" if kinds else None,
+            "options": [k["name"] for k in kinds],
+            "speed": r["speed"],
+            "asi": {b["ability_score"]["name"]: b["bonus"] for b in r["ability_bonuses"]},
+            "asiChoose": (r.get("ability_bonus_options") or {}).get("choose", 0),
+            "subAsi": {k["name"]: {b["ability_score"]["name"]: b["bonus"] for b in k["ability_bonuses"]} for k in kinds},
         }
     for b in backgrounds:
-        feat = b["feat"]
         out["backgrounds"][b["name"]] = {
-            "feat": feat["name"],
-            "note": feat.get("note") or BACKGROUND_FEAT_NOTES.get(b["name"]),
-            "tools": [p["name"].removeprefix("Tool: ") for p in b["proficiencies"] if p["name"].startswith("Tool: ")],
-            "toolChoice": (b.get("proficiency_choices") or [{}])[0].get("desc"),
+            "feat": None,
+            "feature": b["feature"]["name"],
+            "skills": [p["name"].removeprefix("Skill: ") for p in b["starting_proficiencies"] if p["name"].startswith("Skill: ")],
+            "tools": [p["name"].removeprefix("Tool: ") for p in b["starting_proficiencies"] if not p["name"].startswith("Skill: ")],
+            "languages": (b.get("language_options") or {}).get("choose", 0),
         }
-    for f in feats_src:
-        out["feats"].setdefault(f.get("type", "general"), []).append(f["name"])
+    out["feats"]["general"] = [f["name"] for f in feats_src]
+    out["feats"]["fighting-style"] = [s["n"] for s in styles]
     for l in languages:
         if l["name"] in CLASS_LANGUAGES:
             continue
-        out["languages"].setdefault("rare" if l.get("is_rare") else "standard", []).append(l["name"])
+        out["languages"].setdefault("rare" if l["type"] == "Exotic" else "standard", []).append(l["name"])
     return out
 
 
 # Languages a class feature teaches (Druid, Rogue), not ones a new character picks.
 CLASS_LANGUAGES = {"Druidic", "Thieves' Cant"}
 
-# 5e-bits gives Acolyte's Magic Initiate its list ("Cleric") but not Sage's; SRD 5.2: Sage, Magic Initiate (Wizard).
-BACKGROUND_FEAT_NOTES = {"Sage": "Wizard"}
+
+def backgrounds_lookup(src):
+    out = []
+    for b in src:
+        skills = [p["name"].removeprefix("Skill: ") for p in b["starting_proficiencies"]]
+        lines = [f"**Skill Proficiencies:** {', '.join(skills)}",
+                 f"**Languages:** {(b.get('language_options') or {}).get('choose', 0)} of your choice",
+                 "", f"# Feature: {b['feature']['name']}", clean(b["feature"]["desc"])]
+        out.append({"n": b["name"], "m": "Background", "b": "\n".join(lines)})
+    return out
 
 
-
-def rules(skills, props, mastery, damage):
+def rules(skills, props, damage, sections):
     out = []
     for s in skills:
-        out.append({"n": s["name"], "m": f"Skill · {s['ability_score']['name']}", "b": clean(s["description"])})
+        out.append({"n": s["name"], "m": f"Skill · {s['ability_score']['name']}", "b": clean(s["desc"])})
     for p in props:
-        out.append({"n": p["name"], "m": "Weapon property", "b": clean(" ".join(p.get("desc", [])) if isinstance(p.get("desc"), list) else p.get("description", p.get("desc", "")))})
-    for p in mastery:
-        out.append({"n": p["name"], "m": "Weapon mastery", "b": clean(p.get("description", ""))})
+        out.append({"n": p["name"], "m": "Weapon property", "b": clean(p["desc"])})
     for d in damage:
-        text = d.get("description") or " ".join(d.get("desc", []))
-        out.append({"n": d["name"], "m": "Damage type", "b": clean(text)})
+        out.append({"n": d["name"], "m": "Damage type", "b": clean(d["desc"])})
+    for r in sections:
+        text = clean(r["desc"])
+        # 5e-bits keeps the section as markdown; headings and tables become the tool's markup
+        text = re.sub(r"^#+\s*", "# ", text, flags=re.M)
+        text = re.sub(r"^\|(.*)\|\s*$", lambda m: "@ " + "  ".join(c.strip() for c in m.group(1).split("|")), text, flags=re.M)
+        text = "\n".join(l for l in text.split("\n") if not re.fullmatch(r"@ [-: ]*", l))
+        text = text.split("\n", 1)[1].strip() if text.startswith("# ") else text
+        out.append({"n": r["name"], "m": "Rule", "b": text})
     return out
 
 
 def main():
     src_dir = sys.argv[1] if len(sys.argv) > 1 else None
     OUT.mkdir(parents=True, exist_ok=True)
-    equipment_src = load("Equipment", src_dir)
-    classes, subclasses, features = load("Classes", src_dir), load("Subclasses", src_dir), load("Features", src_dir)
-    species_src, subspecies_src, traits_src = load("Species", src_dir), load("Subspecies", src_dir), load("Traits", src_dir)
-    backgrounds_src, feats_src = load("Backgrounds", src_dir), load("Feats", src_dir)
+    equipment_src = load("5e-SRD-Equipment", src_dir)
+    classes, subclasses, features = load("5e-SRD-Classes", src_dir), load("5e-SRD-Subclasses", src_dir), load("5e-SRD-Features", src_dir)
+    race_src, subrace_src, traits_src = load("5e-SRD-Races", src_dir), load("5e-SRD-Subraces", src_dir), load("5e-SRD-Traits", src_dir)
+    backgrounds_src, feats_src = load("5e-SRD-Backgrounds", src_dir), load("5e-SRD-Feats", src_dir)
     names = feature_names(features, subclasses)
+    styles = fighting_styles(features)
     kinds = {
-        "spells": spells(load("Spells", src_dir)),
-        "monsters": monsters(load("Monsters", src_dir)),
-        "conditions": conditions(load("Conditions", src_dir)),
-        "magic-items": magic_items(load("Magic-Items", src_dir)),
+        "spells": spells(load("5e-SRD-Spells", src_dir)),
+        "monsters": monsters(load("5e-SRD-Monsters", src_dir)),
+        "conditions": conditions(load("5e-SRD-Conditions", src_dir)),
+        "magic-items": magic_items(load("5e-SRD-Magic-Items", src_dir)),
         "equipment": equipment(equipment_src),
-        "species": species(species_src, subspecies_src, traits_src),
-        "feats": feats(feats_src),
+        "races": races(race_src, subrace_src, traits_src),
+        "backgrounds": backgrounds_lookup(backgrounds_src),
+        "feats": feats(feats_src, styles),
         "features": class_features(features, subclasses, names),
-        "rules": rules(load("Skills", src_dir), load("Weapon-Properties", src_dir),
-                       load("Weapon-Mastery-Properties", src_dir), load("Damage-Types", src_dir)),
+        "rules": rules(load("5e-SRD-Skills", src_dir), load("5e-SRD-Weapon-Properties", src_dir),
+                       load("5e-SRD-Damage-Types", src_dir), load("5e-SRD-Rule-Sections", src_dir)),
     }
+    for old in ("species",):
+        (OUT / f"{old}.json").unlink(missing_ok=True)
     for kind, entries in kinds.items():
         entries.sort(key=lambda e: e["n"].lower())
         path = OUT / f"{kind}.json"
         path.write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")))
         print(f"{kind:12} {len(entries):4} entries  {path.stat().st_size // 1024:5} KB")
-    made = creation(classes, load("Levels", src_dir), features, subclasses, species_src, subspecies_src,
-                    backgrounds_src, feats_src, load("Languages", src_dir), names)
+    made = creation(classes, load("5e-SRD-Levels", src_dir), features, subclasses, race_src, subrace_src,
+                    backgrounds_src, feats_src, styles, load("5e-SRD-Languages", src_dir), names)
     path = OUT / "creation.json"
     path.write_text(json.dumps(made, ensure_ascii=False, separators=(",", ":")))
     print(f"{'creation':12} {len(made['classes']):4} classes  {path.stat().st_size // 1024:5} KB")

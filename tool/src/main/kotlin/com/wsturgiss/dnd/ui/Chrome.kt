@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
@@ -121,12 +123,27 @@ fun TapRow(
     )
 }
 
-/** A label on the left, a value on the right: the shape of most sheet rows. */
+/**
+ * A label on the left, a value on the right: the shape of most sheet rows. The label keeps its
+ * full width (never truncated) while the value takes the leftover space, wrapping up to two lines.
+ */
 @Composable
 fun KeyValueRow(key: String, value: String, onClick: (() -> Unit)?, keyStyle: Style = Style.Body, valueStyle: Style = Style.Mono) {
     TapRow(onClick) {
-        T(key, keyStyle, Modifier.weight(1f), maxLines = 1)
-        T(value, valueStyle)
+        T(
+            key,
+            keyStyle,
+            Modifier
+                .widthIn(max = 14f.gridUnitsAsDp())
+                .padding(end = 1f.gridUnitsAsDp()),
+        )
+        T(
+            value,
+            valueStyle,
+            modifier = Modifier.weight(1f),
+            align = TextAlign.End,
+            maxLines = 2,
+        )
     }
 }
 

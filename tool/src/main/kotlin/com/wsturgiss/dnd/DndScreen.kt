@@ -39,9 +39,18 @@ abstract class DndScreen<R>(sealedActivity: SealedLightActivity) : SimpleLightSc
     fun askNumber(request: NumberRequest, onResult: (NumberResult) -> Unit) =
         navigateTo(screenFactory = { NumberPadScreen(it, request) }, resultCallback = { r -> r?.let(onResult) })
 
-    fun askText(title: String, initial: String = "", onResult: (String) -> Unit) =
+    fun askText(
+        title: String,
+        initial: String = "",
+        allowBlank: Boolean = false,
+        singleLine: Boolean = true,
+        onResult: (String) -> Unit,
+    ) =
         navigateTo(
-            screenFactory = { TextEntryScreen(it, title, initial) },
-            resultCallback = { r -> r?.trim()?.takeIf { it.isNotEmpty() }?.let(onResult) },
+            screenFactory = { TextEntryScreen(it, title, initial, singleLine = singleLine) },
+            resultCallback = { r ->
+                val trimmed = r.trim()
+                if (allowBlank || trimmed.isNotEmpty()) onResult(trimmed)
+            },
         )
 }

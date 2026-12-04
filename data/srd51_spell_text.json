@@ -1,0 +1,46 @@
+{
+  "_about": "Spells whose 5e-bits text (src/2014) differs from Wizards' SRD 5.1 PDF, as the PDF prints them. build_srd.py uses these fields in place of 5e-bits'; check_srd51.py checks every sentence against the PDF's text.",
+  "Fire Shield": {
+    "material": "a bit of phosphorus or a firefly",
+    "desc": [
+      "Thin and wispy flames wreathe your body for the duration, shedding bright light in a 10-foot radius and dim light for an additional 10 feet. You can end the spell early by using an action to dismiss it.",
+      "The flames provide you with a warm shield or a chill shield, as you choose. The warm shield grants you resistance to cold damage, and the chill shield grants you resistance to fire damage.",
+      "In addition, whenever a creature within 5 feet of you hits you with a melee attack, the shield erupts with flame. The attacker takes 2d8 fire damage from a warm shield, or 2d8 cold damage from a cold shield."
+    ]
+  },
+  "Hold Monster": {
+    "material": "a small, straight piece of iron",
+    "desc": [
+      "Choose a creature that you can see within range. The target must succeed on a Wisdom saving throw or be paralyzed for the duration. This spell has no effect on undead. At the end of each of its turns, the target can make another Wisdom saving throw. On a success, the spell ends on the target."
+    ],
+    "higher_level": [
+      "When you cast this spell using a spell slot of 6th level or higher, you can target one additional creature for each slot level above 5th. The creatures must be within 30 feet of each other when you target them."
+    ]
+  },
+  "Magic Mouth": {
+    "material": "a small bit of honeycomb and jade dust worth at least 10 gp, which the spell consumes",
+    "desc": [
+      "You implant a message within an object in range, a message that is uttered when a trigger condition is met. Choose an object that you can see and that isn't being worn or carried by another creature. Then speak the message, which must be 25 words or less, though it can be delivered over as long as 10 minutes. Finally, determine the circumstance that will trigger the spell to deliver your message.",
+      "When that circumstance occurs, a magical mouth appears on the object and recites the message in your voice and at the same volume you spoke. If the object you chose has a mouth or something that looks like a mouth (for example, the mouth of a statue), the magical mouth appears there so that the words appear to come from the object's mouth. When you cast this spell, you can have the spell end after it delivers its message, or it can remain and repeat its message whenever the trigger occurs.",
+      "The triggering circumstance can be as general or as detailed as you like, though it must be based on visual or audible conditions that occur within 30 feet of the object. For example, you could instruct the mouth to speak when any creature moves within 30 feet of the object or when a silver bell rings within 30 feet of it."
+    ]
+  },
+  "See Invisibility": {
+    "material": "a pinch of talc and a small sprinkling of powdered silver",
+    "desc": [
+      "For the duration, you see invisible creatures and objects as if they were visible, and you can see into the Ethereal Plane. Ethereal creatures and objects appear ghostly and translucent."
+    ]
+  },
+  "Shillelagh": {
+    "material": "mistletoe, a shamrock leaf, and a club or quarterstaff",
+    "desc": [
+      "The wood of a club or quarterstaff you are holding is imbued with nature's power. For the duration, you can use your spellcasting ability instead of Strength for the attack and damage rolls of melee attacks using that weapon, and the weapon's damage die becomes a d8. The weapon also becomes magical, if it isn't already. The spell ends if you cast it again or if you let go of the weapon."
+    ]
+  },
+  "Water Breathing": {
+    "material": "a short reed or piece of straw",
+    "desc": [
+      "This spell grants up to ten willing creatures you can see within range the ability to breathe underwater until the spell ends. Affected creatures also retain their normal mode of respiration."
+    ]
+  }
+}

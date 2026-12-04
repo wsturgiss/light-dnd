@@ -26,28 +26,24 @@ import com.wsturgiss.dnd.model.BACKGROUNDS
 import com.wsturgiss.dnd.model.CLASS_INFO
 import com.wsturgiss.dnd.model.Caster
 import com.wsturgiss.dnd.model.ClassInfo
+import com.wsturgiss.dnd.model.CustomRace
 import com.wsturgiss.dnd.model.Building
 import com.wsturgiss.dnd.model.Draft
-import com.wsturgiss.dnd.model.INITIATE_FEAT
-import com.wsturgiss.dnd.model.INITIATE_FROM_BACKGROUND
-import com.wsturgiss.dnd.model.INITIATE_FROM_SPECIES
 import com.wsturgiss.dnd.model.Kind
-import com.wsturgiss.dnd.model.LANGUAGES_TO_PICK
-import com.wsturgiss.dnd.model.choiceName
 import com.wsturgiss.dnd.model.GearItem
 import com.wsturgiss.dnd.model.GearOption
 import com.wsturgiss.dnd.model.Srd
 import com.wsturgiss.dnd.model.gearNames
 import com.wsturgiss.dnd.model.POINT_BUY_BUDGET
-import com.wsturgiss.dnd.model.SPECIES
+import com.wsturgiss.dnd.model.RACES
 import com.wsturgiss.dnd.model.STANDARD_ARRAY
 import com.wsturgiss.dnd.model.HP_RANGE
 import com.wsturgiss.dnd.model.SCORE_RANGE
 import com.wsturgiss.dnd.model.validHp
 import com.wsturgiss.dnd.model.validScore
 import com.wsturgiss.dnd.model.Store
-import com.wsturgiss.dnd.model.backgroundBonuses
 import com.wsturgiss.dnd.model.bonusLabel
+import com.wsturgiss.dnd.model.raceBonusLine
 import com.wsturgiss.dnd.model.keptTotal
 import com.wsturgiss.dnd.model.pointCost
 import com.wsturgiss.dnd.model.rollScores
@@ -60,9 +56,6 @@ import com.wsturgiss.dnd.ui.Style
 import com.wsturgiss.dnd.ui.T
 import com.wsturgiss.dnd.ui.TapRow
 
-/** The lists Magic Initiate can draw on. */
-val INITIATE_LISTS = listOf("Cleric", "Druid", "Wizard")
-
 /** One line about a class, for pickers and the builder. */
 fun classLine(c: ClassInfo): String =
     "d${c.hitDie}  ·  ${c.saves.sortedBy { it.ordinal }.joinToString(" ") { it.short }} saves" +
@@ -70,13 +63,14 @@ fun classLine(c: ClassInfo): String =
             Caster.None -> ""
             Caster.Full -> "  ·  spells"
             Caster.Half -> "  ·  half caster"
+            Caster.Third -> "  ·  1/3 caster"
             Caster.Pact -> "  ·  pact magic"
         }
 
 /**
  * A new character as a checklist: each row opens a picker, and the sheet it will make is
- * underneath, worked out as you go. Scores, bonuses and armor start on the SRD's suggestion
- * for the class, so a name and skills are all you must choose. Returns true once created.
+ * underneath, worked out as you go. Scores and armor start on the SRD's suggestion for the
+ * class, so a name, skills, languages and spells are all you must choose. Returns true once created.
  */
 class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sealedActivity) {
 
@@ -85,14 +79,21 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
     private val made = Srd.creation(lightContext)
     private var draft by mutableStateOf(Draft().dressed(gear))
 
-    /** Changes the draft, dropping expertise in skills it no longer trains and spells past the count. */
+    /** Changes the draft, dropping expertise, picks, languages and spells that no longer fit. */
     private fun change(f: (Draft) -> Draft) {
         val d = f(draft)
         val b = Building(d, made)
-        draft = d.copy(
-            expertise = d.expertise intersect d.trained,
-            cantrips = d.cantrips.take(b.cantripCount).toSet(),
-            prepared = d.prepared.take(b.preparedCount).toSet(),
+        val poolCounts = d.pools.associate { it.key to it.count }
+        val trimmedPicks = d.picks.mapNotNull { (k, set) ->
+            val max = poolCounts[k] ?: return@mapNotNull null
+            k to set.take(max).toSet()
+        }.toMap()
+        val trimmed = d.copy(picks = trimmedPicks)
+        draft = trimmed.copy(
+            expertise = trimmed.expertise intersect trimmed.trained,
+            cantrips = trimmed.cantrips.take(b.cantripCount).toSet(),
+            prepared = trimmed.prepared.take(b.preparedCount).toSet(),
+            languages = trimmed.languages.take(trimmed.languagesToPick).toSet(),
         )
     }
 
@@ -100,7 +101,7 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
     override fun Content() {
         val d = draft
         val cls = d.cls
-        val bg = d.backgroundInfo
+        val race = d.raceInfo
         val b = Building(d, made)
         val missing = b.missing
 
@@ -116,8 +117,8 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
             Section("Who")
             KeyValueRow("Name", d.name.ifBlank { "—" }, { askText("Name", d.name) { n -> change { it.copy(name = n) } } }, valueStyle = Style.Body)
             KeyValueRow("Class", d.className, ::pickClass, valueStyle = Style.Body)
-            KeyValueRow("Species", d.species, ::pickSpecies, valueStyle = Style.Body)
-            KeyValueRow("Background", d.background, ::pickBackground, valueStyle = Style.Body)
+            KeyValueRow("Race", d.race, ::pickRace, valueStyle = Style.Body)
+            KeyValueRow("Background", d.background.ifBlank { "—" }, ::pickBackground, valueStyle = Style.Body)
             KeyValueRow("Starting level", d.level.toString(), {
                 askNumber(NumberRequest("Starting level", "1 to 20. Past 1st, HP takes the average each level.", d.level)) { r ->
                     change { it.copy(level = r.value.coerceIn(1, 20)) }
@@ -139,17 +140,23 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
                     resultCallback = { r -> change { it.copy(manualScores = r.scores, manualHp = r.hp) } },
                 )
             }, valueStyle = Style.Body)
-            if (bg != null && !typed) {
-                KeyValueRow("${bg.name} bonus", bonusLabel(d.bonusOrSuggested), ::pickBonus, valueStyle = Style.MonoSmall)
+            if (!typed) {
+                if (race != null && race.asiChoose > 0) {
+                    KeyValueRow("${race.name}: +1 to ${race.asiChoose}", d.raceChoiceOrSuggested.sortedBy { it.ordinal }.joinToString(" ") { it.short }, ::pickRaceChoice, valueStyle = Style.MonoSmall)
+                }
+                if (d.racialBonus.isNotEmpty()) {
+                    val label = listOf(d.race, d.subraceName).filter { it.isNotEmpty() }.distinct().joinToString(", ")
+                    T("$label: ${bonusLabel(d.racialBonus)}", Style.Small, dim = true)
+                }
             }
             Row(Modifier.fillMaxWidth().padding(top = 0.4f.gridUnitsAsDp())) {
                 T("", Style.Small, Modifier.weight(1f))
-                (if (typed) listOf("", "", "score", "mod") else listOf("base", "bonus", "score", "mod")).forEach {
+                (if (typed) listOf("", "", "score", "mod") else listOf("base", "race", "score", "mod")).forEach {
                     T(it, Style.Small, Modifier.weight(1f), dim = true, align = TextAlign.End)
                 }
             }
             Ability.entries.forEach { a ->
-                val bonus = d.bonusOrSuggested[a] ?: 0
+                val bonus = d.racialBonus[a] ?: 0
                 Row(Modifier.fillMaxWidth()) {
                     T(a.short, Style.Mono, Modifier.weight(1f))
                     T(if (typed) "" else "${d.baseScores[a] ?: 10}", Style.Mono, Modifier.weight(1f), align = TextAlign.End)
@@ -159,71 +166,95 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
                 }
             }
 
-            Section("Species")
-            b.speciesData?.let { sd ->
-                sd.choice?.let { label ->
-                    KeyValueRow(label, d.lineage?.let(::choiceName) ?: "choose", valueStyle = Style.Body, onClick = {
-                        navigateTo(
-                            screenFactory = {
-                                PickScreen(
-                                    it, label, sd.options.map { o -> Option(choiceName(o)) }, sd.options.indexOf(d.lineage).takeIf { i -> i >= 0 },
-                                    "› to read each.", Kind.Species, readName = { i -> sd.options[i] },
-                                )
-                            },
-                            resultCallback = { i -> change { it.copy(lineage = sd.options[i]) } },
-                        )
-                    })
+            Section("Race")
+            b.raceData?.let { rd ->
+                rd.choice?.let { label ->
+                    KeyValueRow(label, d.subraceName.ifEmpty { "none" }, valueStyle = Style.Body, onClick = { pickSubrace(label, rd.options) })
                 }
-                TapRow(onClick = { openEntry(Kind.Species, d.species) }) {
-                    T("${sd.traits.joinToString(", ")}  ·  ${sd.size}", Style.Small, Modifier.weight(1f))
+                TapRow(onClick = { openEntry(Kind.Races, d.race) }) {
+                    T("${(rd.traits.ifEmpty { listOf("+1 to every score") }).joinToString(", ")}  ·  ${rd.size}", Style.Small, Modifier.weight(1f))
                     T("›", Style.Heading, dim = true)
                 }
             }
+            if (d.usesCustomRace) {
+                T(
+                    if (race == null) "Not in the SRD: set its score bonuses and speed here."
+                    else "${d.subraceName}: set its score bonuses or speed here.",
+                    Style.Small,
+                    dim = true,
+                )
+                KeyValueRow(
+                    "Score increases",
+                    if (d.customRace.asi.isEmpty()) "e.g. +2 / +1" else bonusLabel(d.customRace.asi),
+                    onClick = {
+                        navigateTo(
+                            screenFactory = { AsiPickScreen(it, "Race scores", d.customRace.asi, maxPerAbility = 2, maxTotal = 4) },
+                            resultCallback = { asi -> change { it.copy(customRace = it.customRace.copy(asi = asi)) } },
+                        )
+                    },
+                    valueStyle = Style.MonoSmall,
+                )
+                NumberRow("Speed", d.speed, 5..120) { v -> change { it.copy(customRace = it.customRace.copy(speed = v)) } }
+                val extraSummary = buildList {
+                    if (d.customRace.skillCount > 0) add("+${d.customRace.skillCount} skill")
+                    if (d.customRace.extraLanguages > 0) add("+${d.customRace.extraLanguages} lang")
+                    if (d.customRace.hpPerLevel > 0) add("+${d.customRace.hpPerLevel} HP/lvl")
+                    if (d.customRace.training.isNotEmpty()) add("${d.customRace.training.size} training")
+                    if (d.startingFeats.isNotEmpty()) add(d.startingFeats.joinToString(", ") { it.name })
+                }.joinToString(" · ")
+                KeyValueRow(
+                    "More race traits",
+                    extraSummary.ifEmpty { "optional" },
+                    valueStyle = Style.Small,
+                    onClick = {
+                        navigateTo(
+                            screenFactory = { CustomRaceExtrasScreen(it, d.subraceName.ifEmpty { d.race }, d.customRace, d.startingFeats) },
+                            resultCallback = { r -> change { it.copy(customRace = r.customRace, startingFeats = r.startingFeats) } },
+                        )
+                    },
+                )
+            }
+            race?.cantrips?.takeIf { it.isNotEmpty() }?.let { T("Knows ${it.joinToString(", ")}.", Style.Small, dim = true) }
+            b.raceCantripFrom?.let { list ->
+                KeyValueRow("${d.subraceName} cantrip", d.raceCantrip ?: "choose", valueStyle = Style.Body, onClick = {
+                    pickSpells("$list cantrip", 1, list, 0..0, setOfNotNull(d.raceCantrip)) { set ->
+                        change { it.copy(raceCantrip = set.firstOrNull()) }
+                    }
+                })
+            }
 
-            Section("Feats")
-            b.backgroundData?.let { bd ->
-                KeyValueRow("${d.background}", bd.feat + (bd.note?.takeIf { bd.feat == INITIATE_FEAT }?.let { " ($it)" } ?: ""), valueStyle = Style.Body, onClick = {
-                    openEntry(Kind.Feats, bd.feat)
-                })
-            }
-            if (d.species == "Human") {
-                KeyValueRow("Human, Versatile", d.versatileFeat ?: "choose", valueStyle = Style.Body, onClick = {
-                    pickRead("Origin feat", made.originFeats, d.versatileFeat, Kind.Feats, "Humans take one origin feat.") { name ->
-                        change { it.copy(versatileFeat = name, picks = it.picks - "skilled") }
-                    }
-                })
-                if (d.versatileFeat == INITIATE_FEAT) {
-                    KeyValueRow("Magic Initiate list", d.initiateList, valueStyle = Style.Body, onClick = {
-                        pickRead("Spell list", INITIATE_LISTS, d.initiateList, null, "Where its two cantrips and one spell come from.") { list ->
-                            change { it.copy(initiateList = list, initiateCantrips = it.initiateCantrips - INITIATE_FROM_SPECIES, initiateSpell = it.initiateSpell - INITIATE_FROM_SPECIES) }
-                        }
-                    })
+            Section("Background")
+            val bd = b.backgroundData
+            if (bd != null) {
+                KeyValueRow("Feature", bd.feature ?: "", valueStyle = Style.Body, onClick = { openEntry(Kind.Backgrounds, d.background) })
+            } else if (d.background.isNotBlank()) {
+                T("Not in the SRD: pick two skills below, and set its languages and tools here.", Style.Small, dim = true)
+                NumberRow("Languages", d.backgroundLanguageCount, 0..4) { v ->
+                    change { it.copy(customBackgroundLanguages = v) }
                 }
+                KeyValueRow("Tools", d.customBackgroundTools.joinToString(", ").ifEmpty { "none" }, valueStyle = Style.Small, onClick = {
+                    askText("Tools, comma between", d.customBackgroundTools.joinToString(", "), allowBlank = true) { t ->
+                        val list = t.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        change { it.copy(customBackgroundTools = list) }
+                    }
+                })
             }
+
             if (b.needsFightingStyle) {
+                Section("Fighting style")
                 KeyValueRow("Fighting style", d.fightingStyle ?: "choose", valueStyle = Style.Body, onClick = {
-                    pickRead("Fighting style", made.fightingStyles, d.fightingStyle, Kind.Feats, null) { name ->
+                    pickRead("Fighting style", b.fightingStyles, d.fightingStyle, Kind.Feats, null) { name ->
                         change { it.copy(fightingStyle = name) }
-                    }
-                })
-            }
-            b.initiates.forEach { (from, list) ->
-                val mine = d.initiateCantrips[from].orEmpty()
-                KeyValueRow("Initiate ($list) cantrips", "${mine.size}/2", {
-                    pickSpells("$list cantrips", 2, list, 0..0, mine) { set ->
-                        change { it.copy(initiateCantrips = it.initiateCantrips + (from to set)) }
-                    }
-                })
-                KeyValueRow("Initiate ($list) spell", d.initiateSpell[from] ?: "choose", valueStyle = Style.Body, onClick = {
-                    pickSpells("$list level 1 spell", 1, list, 1..1, setOfNotNull(d.initiateSpell[from])) { set ->
-                        change { it.copy(initiateSpell = set.firstOrNull()?.let { s -> it.initiateSpell + (from to s) } ?: (it.initiateSpell - from)) }
                     }
                 })
             }
 
             Section("Skills")
-            bg?.skills?.takeIf { it.isNotEmpty() }?.let { fixed ->
-                T("${bg.name}: ${fixed.joinToString(", ") { it.label }}", Style.Small, dim = true)
+            listOfNotNull(
+                race?.skills?.takeIf { it.isNotEmpty() }?.let { race.name to it },
+                d.backgroundInfo?.skills?.takeIf { it.isNotEmpty() }?.let { d.background to it },
+            ).forEach { (from, fixed) ->
+                T("$from: ${fixed.sortedBy { it.ordinal }.joinToString(", ") { it.label }}", Style.Small, dim = true)
             }
             d.pools.forEach { pool ->
                 val mine = d.picks[pool.key] ?: emptySet()
@@ -259,24 +290,43 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
                 }
                 if (b.preparedCount > 0) {
                     val top = b.maxSpellLevel
-                    KeyValueRow("Spells: choose ${b.preparedCount}", "${d.prepared.size}/${b.preparedCount}", {
-                        pickSpells("Spells", b.preparedCount, d.className, 1..top, d.prepared) { set -> change { it.copy(prepared = set) } }
+                    val what = when {
+                        b.spellbook -> "Spellbook"
+                        d.cls?.prepares == true -> "Prepared"
+                        else -> "Spells known"
+                    }
+                    KeyValueRow("$what: choose ${b.preparedCount}", "${d.prepared.size}/${b.preparedCount}", {
+                        pickSpells(what, b.preparedCount, d.className, 1..top, d.prepared) { set -> change { it.copy(prepared = set) } }
                     })
-                    T("Prepared, up to level $top. They go in Spells, starred.", Style.Small, dim = true)
+                    T(
+                        when {
+                            b.spellbook -> "Up to level $top. You prepare INT + level of them each day."
+                            d.cls?.prepares == true -> "Up to level $top: ${d.cls?.spellAbility?.short} + ${if (d.cls?.caster == Caster.Half) "half your level" else "level"}. You can change them after a long rest."
+                            else -> "Up to level $top."
+                        } + " They go in Spells.",
+                        Style.Small,
+                        dim = true,
+                    )
                 }
             }
 
             Section("Languages")
-            KeyValueRow("Common, and choose $LANGUAGES_TO_PICK", d.languages.sorted().joinToString(", ").ifEmpty { "—" }, valueStyle = Style.Small, onClick = {
-                val options = made.languages["standard"].orEmpty().filter { it != "Common" }.map { Option(it) } +
-                    made.languages["rare"].orEmpty().map { Option(it, "rare: ask your DM") }
-                navigateTo(
-                    screenFactory = { MultiPickScreen(it, "Languages", LANGUAGES_TO_PICK, options, d.languages, have = setOf("Common")) },
-                    resultCallback = { set -> change { it.copy(languages = set) } },
-                )
-            })
+            val known = d.knownLanguages
+            val toPick = d.languagesToPick
+            if (toPick > 0) {
+                KeyValueRow("${known.joinToString(", ")}, and choose $toPick", d.languages.sorted().joinToString(", ").ifEmpty { "—" }, valueStyle = Style.Small, onClick = {
+                    val options = made.languages["standard"].orEmpty().filter { it !in known }.map { Option(it) } +
+                        made.languages["rare"].orEmpty().filter { it !in known }.map { Option(it, "exotic: ask your DM") }
+                    navigateTo(
+                        screenFactory = { MultiPickScreen(it, "Languages", toPick, options, d.languages, have = known.toSet()) },
+                        resultCallback = { set -> change { it.copy(languages = set) } },
+                    )
+                })
+            } else {
+                T(known.joinToString(", "), Style.Small, dim = true)
+            }
 
-            if (d.level >= 3 && b.classData?.subclass != null) {
+            if (b.subclassDue && b.classData?.subclass != null) {
                 Section("Subclass")
                 val srd = b.classData!!.subclass!!
                 KeyValueRow("${d.className} subclass", b.subclass.orEmpty(), valueStyle = Style.Body, onClick = {
@@ -286,25 +336,51 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
                             PickScreen(
                                 it, "Subclass", listOf(Option(srd, "in the SRD"), Option("Something else", if (current != srd) current.orEmpty() else "type its name")),
                                 if (current == srd) 0 else 1, "The SRD has one subclass per class; others are in the book.", Kind.Features,
-                                readName = { i -> if (i == 0) srd else current.orEmpty() },
+                                readName = { i -> if (i == 0) srd else "" },
                             )
                         },
                         resultCallback = { i ->
-                            if (i == 0) change { it.copy(subclass = null) }
+                            if (i == 0) change { it.copy(subclass = null, casterOverride = null, spellAbilityOverride = null) }
                             else askText("Subclass", if (current != srd) current.orEmpty() else "") { n -> change { it.copy(subclass = n) } }
                         },
                     )
                 })
+                if (b.subclass != srd && d.cls?.caster == Caster.None) {
+                    KeyValueRow("Spellcasting", d.effectiveCaster.label, valueStyle = Style.Body, onClick = {
+                        pick(
+                            "Spellcasting",
+                            Caster.entries.map { Option(it.label, it.detail) },
+                            d.effectiveCaster.ordinal,
+                            "If this subclass grants spell slots, pick its progression.",
+                        ) { i ->
+                            val picked = Caster.entries[i]
+                            change {
+                                it.copy(
+                                    casterOverride = picked.takeIf { p -> p != Caster.None },
+                                    spellAbilityOverride = if (picked == Caster.None) null else (it.spellAbilityOverride ?: Ability.INT),
+                                )
+                            }
+                        }
+                    })
+                    if (d.effectiveCaster != Caster.None) {
+                        val ability = d.spellAbilityOverride ?: Ability.INT
+                        KeyValueRow("Casting ability", ability.long, valueStyle = Style.Body, onClick = {
+                            pick("Casting ability", Ability.entries.map { Option(it.long, it.short) }, ability.ordinal) { i ->
+                                change { it.copy(spellAbilityOverride = Ability.entries[i]) }
+                            }
+                        })
+                    }
+                }
             }
 
             Section("Gear")
             gear[d.className]?.let { options ->
-                KeyValueRow("${d.className} gear", gearNames(options)[d.classGear], valueStyle = Style.Body, onClick = {
+                KeyValueRow(d.className, gearNames(options)[d.classGear], valueStyle = Style.Body, onClick = {
                     pickGear(d.className, options, d.classGear) { i -> change { it.copy(classGear = i).dressed(gear) } }
                 })
             }
             gear[d.background]?.let { options ->
-                KeyValueRow("${d.background} gear", gearNames(options)[d.backgroundGear], valueStyle = Style.Body, onClick = {
+                KeyValueRow(d.background, gearNames(options)[d.backgroundGear], valueStyle = Style.Body, onClick = {
                     pickGear(d.background, options, d.backgroundGear) { i -> change { it.copy(backgroundGear = i) } }
                 })
             }
@@ -329,12 +405,12 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Stat(if (d.manualHp != null) "HP (TYPED)" else "HP", "${d.maxHp}")
                 Stat("AC", "${d.ac}")
-                Stat("SPEED", "${d.speciesInfo?.speed ?: 30}")
-                Stat("INIT", signed(d.mod(Ability.DEX)))
+                Stat("SPEED", "${d.speed}")
+                Stat("INIT", signed(d.initiative))
             }
             cls?.let { c ->
                 T("Saves: ${c.saves.sortedBy { it.ordinal }.joinToString(", ") { it.long }}", Style.Small)
-                val slots = slotsFor(c, d.level).withIndex().filter { it.value > 0 }
+                val slots = slotsFor(d.effectiveCaster, d.level).withIndex().filter { it.value > 0 }
                 if (slots.isNotEmpty()) {
                     T("Slots: " + slots.joinToString("  ") { "${ordinal(it.index + 1)} ${it.value}" }, Style.Small)
                 }
@@ -389,46 +465,121 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
             it.copy(
                 className = CLASS_INFO[i].name, picks = it.picks - "class", classGear = 0,
                 cantrips = emptySet(), prepared = emptySet(), fightingStyle = null, subclass = null,
+                casterOverride = null, spellAbilityOverride = null,
             ).dressed(gear)
         }
     }
 
-    private fun pickSpecies() = navigateTo(
-        screenFactory = {
-            PickScreen(
-                it,
-                "Species",
-                SPECIES.map { sp ->
-                    val traits = made.species[sp.name]?.traits.orEmpty()
-                    Option(sp.name, (listOf("speed ${sp.speed}") + traits).joinToString("  ·  "))
-                },
-                SPECIES.indexOfFirst { sp -> sp.name == draft.species },
-                "› to read a species in full.",
-                Kind.Species,
-            )
-        },
-        resultCallback = { i ->
-            change { it.copy(species = SPECIES[i].name, picks = it.picks - "species" - "skilled", lineage = null, versatileFeat = null) }
-        },
-    )
+    private fun pickRace() {
+        val typed = draft.race.takeIf { r -> RACES.none { it.name == r } }.orEmpty()
+        val options = RACES.map { r -> Option(r.name, "${raceBonusLine(r)}  ·  speed ${r.speed}") } +
+            Option("Something else", typed.ifEmpty { "type its name, set scores & speed" })
+        val selected = RACES.indexOfFirst { r -> r.name == draft.race }.takeIf { it >= 0 }
+            ?: RACES.size.takeIf { typed.isNotEmpty() }
+        navigateTo(
+            screenFactory = {
+                PickScreen(
+                    it,
+                    "Race",
+                    options,
+                    selected,
+                    "› to read an SRD race in full.",
+                    Kind.Races,
+                    readName = { i -> RACES.getOrNull(i)?.name.orEmpty() },
+                )
+            },
+            resultCallback = { i ->
+                if (i < RACES.size) {
+                    change {
+                        it.copy(
+                            race = RACES[i].name, subrace = null, customRace = CustomRace(), startingFeats = emptyList(),
+                            raceChoice = null, raceCantrip = null, picks = it.picks - "race", languages = emptySet(),
+                        )
+                    }
+                } else {
+                    askText("Race", typed) { n ->
+                        change {
+                            it.copy(
+                                race = n.trim(), subrace = null, customRace = CustomRace(), startingFeats = emptyList(),
+                                raceChoice = null, raceCantrip = null, picks = it.picks - "race", languages = emptySet(),
+                            )
+                        }
+                    }
+                }
+            },
+        )
+    }
 
-    private fun pickBackground() = pick(
-        "Background",
-        BACKGROUNDS.map { b ->
-            Option(
-                b.name,
-                if (b.custom) "any scores, any two skills"
-                else "${b.abilities.joinToString(" ") { it.short }}  ·  ${b.skills.joinToString(", ") { it.label }}",
-            )
-        },
-        BACKGROUNDS.indexOfFirst { it.name == draft.background },
-    ) { i ->
-        change {
-            it.copy(
-                background = BACKGROUNDS[i].name, bonus = null, picks = it.picks - "background", backgroundGear = 0,
-                initiateCantrips = it.initiateCantrips - INITIATE_FROM_BACKGROUND, initiateSpell = it.initiateSpell - INITIATE_FROM_BACKGROUND,
-            )
+    /** Pick an SRD subrace, type a custom one (e.g. Wood Elf, Mountain Dwarf), or choose none. */
+    private fun pickSubrace(label: String, srdOptions: List<String>) {
+        val current = draft.subraceName
+        val typed = current.takeIf { it.isNotEmpty() && it !in srdOptions }.orEmpty()
+        val options = srdOptions.map { Option(it, "in the SRD") } +
+            Option("Something else", typed.ifEmpty { "type its name, set bonuses" }) +
+            Option("None")
+        val selected = when {
+            current.isEmpty() -> options.lastIndex
+            current in srdOptions -> srdOptions.indexOf(current)
+            else -> srdOptions.size
         }
+        navigateTo(
+            screenFactory = {
+                PickScreen(
+                    it, label, options, selected, null, Kind.Races,
+                    readName = { i -> srdOptions.getOrNull(i).orEmpty() },
+                )
+            },
+            resultCallback = { i ->
+                when {
+                    i < srdOptions.size -> change { it.copy(subrace = srdOptions[i], customRace = CustomRace(), raceCantrip = null) }
+                    i == srdOptions.size -> askText(label, typed) { n ->
+                        change { it.copy(subrace = n.trim(), customRace = CustomRace(), raceCantrip = null) }
+                    }
+                    else -> change { it.copy(subrace = "", customRace = CustomRace(), raceCantrip = null) }
+                }
+            },
+        )
+    }
+
+    /** The SRD's background, or another typed in. */
+    private fun pickBackground() {
+        val typed = draft.background.takeIf { b -> BACKGROUNDS.none { it.name == b } }.orEmpty()
+        pick(
+            "Background",
+            BACKGROUNDS.map { b -> Option(b.name, b.skills.joinToString(", ") { it.label } + "  ·  2 languages") } +
+                Option("Something else", typed.ifEmpty { "type its name: any two skills, languages & tools" }),
+            BACKGROUNDS.indexOfFirst { it.name == draft.background }.takeIf { it >= 0 } ?: BACKGROUNDS.size.takeIf { typed.isNotEmpty() },
+            "The SRD has one background; others are in the book.",
+        ) { i ->
+            if (i < BACKGROUNDS.size) {
+                change {
+                    it.copy(
+                        background = BACKGROUNDS[i].name,
+                        customBackgroundLanguages = null,
+                        customBackgroundTools = emptyList(),
+                        picks = it.picks - "background",
+                        backgroundGear = 0,
+                    )
+                }
+            } else {
+                askText("Background", typed) { n -> change { it.copy(background = n.trim(), backgroundGear = 0) } }
+            }
+        }
+    }
+
+    /** Half-Elf: +1 to two scores other than CHA. */
+    private fun pickRaceChoice() {
+        val race = draft.raceInfo ?: return
+        val from = Ability.entries.filter { it !in race.asi }
+        navigateTo(
+            screenFactory = {
+                MultiPickScreen(
+                    it, "${race.name}: +1 to ${race.asiChoose}", race.asiChoose, from.map { a -> Option(a.long, a.short) },
+                    draft.raceChoiceOrSuggested.map { a -> a.long }.toSet(),
+                )
+            },
+            resultCallback = { set -> change { it.copy(raceChoice = from.filter { a -> a.long in set }.toSet()) } },
+        )
     }
 
     private fun pickGear(who: String, options: List<GearOption>, selected: Int, onPick: (Int) -> Unit) = pick(
@@ -454,17 +605,6 @@ class CreateScreen(sealedActivity: SealedLightActivity) : DndScreen<Boolean>(sea
             if (i < choice.choices.size) set(choice.choices[i])
             else askText(choice.name, picked?.name ?: "") { name -> set(GearItem(name, 1, 0.0, false)) }
         }
-    }
-
-    private fun pickBonus() {
-        val from = draft.backgroundInfo?.abilities ?: return
-        val options = backgroundBonuses(from)
-        pick(
-            "Bonus",
-            options.map { Option(bonusLabel(it)) },
-            options.indexOf(draft.bonusOrSuggested).takeIf { it >= 0 },
-            "Your background raises its scores by +2 and +1, or +1 each. None above 20.",
-        ) { i -> change { it.copy(bonus = options[i]) } }
     }
 }
 

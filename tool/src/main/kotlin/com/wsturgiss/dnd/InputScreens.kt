@@ -22,6 +22,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.rememberKeyboardOptions
+import com.thelightphone.sdk.ui.LightBarButton
+import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightTextInputEditor
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
@@ -68,7 +70,20 @@ class NumberPadScreen(
     @Composable
     override fun Content() {
         val value = entry.toLongOrNull()
-        Page(title = request.title, onBack = { goBack(null) }) {
+        val singleAction = request.actions.size == 1
+        Page(
+            title = request.title,
+            onBack = { goBack(null) },
+            bottom = if (singleAction) {
+                LightBarButton.LightIcon(
+                    icon = LightIcons.ACCEPT,
+                    contentDescription = request.actions.single(),
+                    onClick = value?.let { v ->
+                        { goBack(NumberResult(0, v.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt(), v)) }
+                    },
+                )
+            } else null,
+        ) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -83,14 +98,16 @@ class NumberPadScreen(
                 ) {
                     T(entry.ifEmpty { "_" }, Style.Total, dim = entry.isEmpty())
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.4f.gridUnitsAsDp())) {
-                    request.actions.forEachIndexed { i, label ->
-                        PadKey(label.uppercase(), Modifier.weight(1f), enabled = value != null) {
-                            value?.let { goBack(NumberResult(i, it.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt(), it)) }
+                if (!singleAction) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.4f.gridUnitsAsDp())) {
+                        request.actions.forEachIndexed { i, label ->
+                            PadKey(label.uppercase(), Modifier.weight(1f), enabled = value != null) {
+                                value?.let { goBack(NumberResult(i, it.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt(), it)) }
+                            }
                         }
                     }
+                    Box(Modifier.height(0.4f.gridUnitsAsDp()))
                 }
-                Box(Modifier.height(0.4f.gridUnitsAsDp()))
                 val third = if (request.allowNegative) "-" else ""
                 listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf(third, "0", "<"))
                     .forEach { row ->
@@ -139,11 +156,12 @@ fun PadKey(
     }
 }
 
-/** The LP3 keyboard, for names and searches. */
+/** The LP3 keyboard, for names, searches, and short reminders. */
 class TextEntryScreen(
     sealedActivity: SealedLightActivity,
     private val title: String,
     private val initial: String,
+    private val singleLine: Boolean = true,
 ) : DndScreen<String>(sealedActivity) {
 
     @Composable
@@ -158,7 +176,7 @@ class TextEntryScreen(
                 onSubmit = { goBack(it.toString()) },
                 onBack = { goBack(null) },
                 keyboardOptionsFlow = keyboardOptions,
-                singleLine = true,
+                singleLine = singleLine,
                 initialCaps = true,
                 submitLabel = "DONE",
                 modifier = Modifier.background(LightThemeTokens.colors.background),

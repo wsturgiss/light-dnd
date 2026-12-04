@@ -12,12 +12,11 @@ data class Creation(
     val classes: Map<String, ClassData>,
     val species: Map<String, SpeciesData>,
     val backgrounds: Map<String, BackgroundData>,
-    /** By kind: "origin", "general", "fighting-style", "epic-boon". */
+    /** By kind: "general", "fighting-style". */
     val feats: Map<String, List<String>>,
     /** "standard" and "rare". */
     val languages: Map<String, List<String>>,
 ) {
-    val originFeats: List<String> get() = feats["origin"].orEmpty()
     val fightingStyles: List<String> get() = feats["fighting-style"].orEmpty()
 }
 
@@ -32,6 +31,10 @@ data class ClassData(
     val toolChoice: String? = null,
     /** The SRD's one subclass for the class. */
     val subclass: String? = null,
+    /** The level the subclass is chosen at: 1, 2 or 3 in the 2014 rules. */
+    val subclassLevel: Int = 3,
+    /** The fighting styles this class may pick from. */
+    val styles: List<String> = emptyList(),
     /** Index 0 is level 1. */
     val levels: List<LevelData>,
 )
@@ -50,24 +53,37 @@ data class LevelData(
 data class SpeciesData(
     val size: String,
     val traits: List<String>,
-    /** What the sub-choice is called ("Elven Lineage"), or null when there's none. */
+    /** What the sub-choice is called ("Subrace"), or null when there's none. */
     val choice: String? = null,
     val options: List<String> = emptyList(),
+    val speed: Int = 30,
+    /** Ability score increases by short name ("CON" to 2). */
+    val asi: Map<String, Int> = emptyMap(),
+    /** Further +1s to scores of your choice (Half-Elf: 2). */
+    val asiChoose: Int = 0,
+    /** Each subrace's own increases. */
+    val subAsi: Map<String, Map<String, Int>> = emptyMap(),
 )
 
 @Serializable
 data class BackgroundData(
-    val feat: String,
+    /** SRD 5.1 backgrounds give no feat; kept so a 2024-shaped file still reads. */
+    val feat: String? = null,
     /** Which list, for Magic Initiate. */
     val note: String? = null,
     val tools: List<String> = emptyList(),
     val toolChoice: String? = null,
+    /** The background's feature ("Shelter of the Faithful"). */
+    val feature: String? = null,
+    val skills: List<String> = emptyList(),
+    /** How many languages of your choice. */
+    val languages: Int = 0,
 )
 
 /** A Look up name without the class or subclass a shared name was tagged with: "Spellcasting (Wizard)" → "Spellcasting". */
 fun plainName(name: String): String = name.substringBefore(" (")
 
-/** "Elven Lineage: High Elf" → "High Elf". */
+/** A 2024 lineage's name without its kind: "Elven Lineage: High Elf" → "High Elf". */
 fun choiceName(name: String): String = name.substringAfter(": ")
 
 /** Features from level 1 to [level], with the subclass's once there is one. Pairs of (level, Look up name). */
