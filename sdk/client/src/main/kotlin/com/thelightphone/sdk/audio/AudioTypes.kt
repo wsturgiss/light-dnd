@@ -7,33 +7,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 
-/** Describes how the platform should classify, process, and prioritize audio. */
-enum class LightAudioUsage {
-    /**
-     * Music or other continuous media. Maps to media usage with music content,
-     * so playback follows media volume/focus policy and the platform may apply
-     * music-oriented processing.
-     */
-    Music,
-    /**
-     * Spoken media such as podcasts or narration. Maps to media usage with
-     * speech content: it shares media volume/focus policy with [Music], while
-     * allowing the platform to select speech-oriented processing.
-     */
-    Speech,
-    /**
-     * Alarm or timer sonification. Maps to alarm usage, selecting alarm volume
-     * and focus policy. Exact interruption behavior remains device-controlled.
-     */
-    Alarm,
-    /**
-     * Voice communication such as a VoIP call. Maps to voice-communication
-     * usage with speech content, giving the platform a routing and processing
-     * hint for conversational audio. Actual routing remains device-controlled.
-     */
-    VoiceCall
-}
-
 /** Whether playback is tied to the tool screen or survives leaving it. */
 enum class LightAudioPlayback {
     /** Playback stops when the player is released. */
@@ -323,6 +296,19 @@ data class LightMediaMetadata(
     val durationMs: Long? = null
 )
 
+/**
+ * Raw ICY fields in a live metadata update from a stream such as Icecast or
+ * SHOUTcast. A field that did not appear in the update is `null`.
+ *
+ * @property title raw `StreamTitle`, often formatted as "Artist - Title".
+ * An explicitly empty title is `""`, not `null`.
+ * @property url raw `StreamUrl` announced by the stream, if any
+ */
+data class LightStreamMetadata(
+    val title: String?,
+    val url: String?,
+)
+
 /** Location of audio that can be added to a [LightAudioPlayer] queue. */
 sealed interface LightAudioSource {
     /** A [file] accessible to the application. */
@@ -331,6 +317,15 @@ sealed interface LightAudioSource {
     data class AssetSource(val assetPath: String) : LightAudioSource
     /** A local or remote [url] supported by the platform player. */
     data class UrlSource(val url: String) : LightAudioSource
+}
+
+/** How a detached player uses live metadata in the system's now-playing display. */
+enum class LightStreamDisplay {
+    /** Use the item's authored title and artist. */
+    Off,
+
+    /** Use the whole nonblank ICY title, keeping the item's artist. A blank restores the title. */
+    IcyTitle,
 }
 
 /**
